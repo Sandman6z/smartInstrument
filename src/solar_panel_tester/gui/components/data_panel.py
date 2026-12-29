@@ -2,6 +2,9 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 import logging
 
+from ..theme import COLORS, FONT_MONO, FONT_UI_BOLD
+
+
 class DataPanel(ttk.LabelFrame):
     def __init__(self, master, data_manager):
         super().__init__(master, text="数据记录", padding="10")
@@ -65,16 +68,20 @@ class DataPanel(ttk.LabelFrame):
         """配置 Treeview 样式。"""
         style = ttk.Style()
         style.configure("DataPanel.Treeview",
-            background="#ffffff",
-            foreground="#999999",
-            fieldbackground="#ffffff",
-            borderwidth=0)
+            background=COLORS["surface"],
+            foreground=COLORS["text"],
+            fieldbackground=COLORS["surface"],
+            bordercolor=COLORS["border"],
+            rowheight=26,
+            font=FONT_MONO)
         style.configure("DataPanel.Treeview.Heading",
-            background="#f8f8f8",
-            foreground="#999999",
-            borderwidth=0)
-        style.map("DataPanel.Treeview", background=[("selected", "#f0f0f0")])
-        style.map("DataPanel.Treeview.Heading", background=[("active", "#f0f0f0")])
+            background=COLORS["surface_alt"],
+            foreground="#334155",
+            bordercolor=COLORS["border"],
+            font=FONT_UI_BOLD,
+            padding=(6, 5))
+        style.map("DataPanel.Treeview", background=[("selected", COLORS["primary_soft"])], foreground=[("selected", COLORS["text"])])
+        style.map("DataPanel.Treeview.Heading", background=[("active", "#E2E8F0")])
 
     def add_data_column(self, col_index, resistance, voltage, current):
         col_name = f"col{col_index}"

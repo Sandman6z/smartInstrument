@@ -3,6 +3,7 @@ from tkinter import ttk, messagebox
 import threading
 import logging
 from ...config import Config
+from ..theme import PRIMARY_BTN, WARN_BTN
 
 class ControlPanel(ttk.LabelFrame):
     def __init__(self, master, controller):
@@ -54,12 +55,9 @@ class ControlPanel(ttk.LabelFrame):
             value_frame,
             text="▶ 自动采集",
             command=self.on_auto_collect_clicked,
-            bg="#4CAF50",
-            fg="white",
-            font=("TkDefaultFont", 10, "bold"),
-            padx=10,
-            relief=tk.RAISED,
-            cursor="hand2"
+            padx=12,
+            pady=4,
+            **PRIMARY_BTN,
         )
         self.auto_collect_btn.pack(side=tk.LEFT, padx=8)
         self._auto_collect_callback = None
@@ -197,13 +195,14 @@ class ControlPanel(ttk.LabelFrame):
         if collecting:
             self.auto_collect_btn.config(
                 text="■ 停止采集",
-                bg="#F44336",
+                **{k: WARN_BTN[k] for k in ("bg", "fg", "activebackground", "activeforeground", "highlightthickness", "highlightbackground")},
                 command=self.on_auto_collect_clicked,
             )
         else:
             self.auto_collect_btn.config(
                 text="▶ 自动采集",
-                bg="#4CAF50",
+                **{k: PRIMARY_BTN[k] for k in ("bg", "fg", "activebackground", "activeforeground")},
+                highlightthickness=0,
                 command=self.on_auto_collect_clicked,
             )
 

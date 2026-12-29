@@ -11,6 +11,7 @@ from .components.connection_guide import ConnectionGuideDialog
 from .components.connection_panel import ConnectionPanel
 from .components.control_panel import ControlPanel
 from .components.data_panel import DataPanel
+from .theme import apply_theme
 
 class MainWindow:
     def __init__(self, root, device_controller, data_manager):
@@ -21,6 +22,7 @@ class MainWindow:
         
         self.root.title(Config.WINDOW_TITLE)
         self.root.geometry(Config.WINDOW_GEOMETRY)
+        apply_theme(self.root)
         
         self.is_collecting = False
         self._stop_collecting = False
@@ -34,7 +36,7 @@ class MainWindow:
         threading.Thread(target=self.scan_devices, daemon=True).start()
         
     def create_widgets(self):
-        main_frame = ttk.Frame(self.root, padding="10")
+        main_frame = ttk.Frame(self.root, padding="12", style="App.TFrame")
         main_frame.pack(fill=tk.BOTH, expand=True)
         
         # 1. 连接面板
@@ -59,15 +61,11 @@ class MainWindow:
         trigger_frame = ttk.LabelFrame(main_frame, text="手动触发", padding="10")
         trigger_frame.pack(fill=tk.X, pady=5)
         
-        # 样式
-        style = ttk.Style()
-        style.configure("Trigger.TButton", font=(".SF NS Text", 12, "bold"), padding=(20, 10), background="#FF9800")
-        
         self.trigger_button = ttk.Button(
-            trigger_frame, 
-            text="手动触发", 
-            command=self.manual_trigger, 
-            style="Trigger.TButton"
+            trigger_frame,
+            text="手动触发采集",
+            command=self.manual_trigger,
+            style="Accent.TButton"
         )
         self.trigger_button.pack(pady=10)
         self.trigger_button.config(state=tk.DISABLED)
