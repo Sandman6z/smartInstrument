@@ -1,205 +1,258 @@
-import tkinter as tk
-from tkinter import ttk, messagebox
-import threading
-import logging
-from ...config import Config
+"""现代化圆角 IT8811 手动控制子面板（受「手动模式」开关隔离保护）。"""
+from __future__ import annotations
 
-class ControlPanel(ttk.LabelFrame):
+import logging
+import threading
+import tkinter as tk
+from tkinter import messagebox
+
+import customtkinter as ctk
+
+from ...config import Config
+from ..theme import CTK_COLORS, CTK_FONT_MONO, CTK_FONT_SMALL, CTK_FONT_UI
+
+
+class ControlPanel(ctk.CTkFrame):
+    ACTION_BTN_WIDTH = 116
+
     def __init__(self, master, controller, text="IT8811 手动控制（点击「手动模式」启用）"):
-        super().__init__(master, text=text, padding="10")
+        super().__init__(
+            master,
+            fg_color=CTK_COLORS["surface_alt"],
+            border_color=CTK_COLORS["border"],
+            border_width=1,
+            corner_radius=10,
+        )
         self.controller = controller
         self.output_state = "OFF"
-        self.current_mode = "CC" # 默认为 CC
+        self.current_mode = "CC"
         self._controls_enabled = False
-        
-        self.create_widgets()
+        self._output_state_callback = None
+
+        self.create_widgets(text)
         self.disable_controls()
-        
-    def create_widgets(self):
-        # 数值调整 (默认电阻模式)
-        value_frame = ttk.Frame(self)
-        value_frame.pack(fill=tk.X, pady=5)
-        
-        self.value_label = ttk.Label(value_frame, text="电阻 (Ω):", width=15)
-        self.value_label.pack(side=tk.LEFT, padx=5)
+
+    def create_widgets(self, title_text: str):
+        inner = ctk.CTkFrame(self, fg_color="transparent")
+        inner.pack(fill="x", padx=12, pady=10)
+
+        # 标题 + 当前阻值读数
+        hdr = ctk.CTkFrame(inner, fg_color="transparent")
+        hdr.pack(fill="x", pady=(0, 6))
+        self.title_label = ctk.CTkLabel(
+            hdr,
+            text=title_text,
+            font=CTK_FONT_SMALL,
+            text_color=CTK_COLORS["muted"],
+            anchor="w",
+        )
+        self.title_label.pack(side="left")
+
+        self.res_readout = ctk.CTkLabel(
+            hdr,
+            text="7500 Ω",
+            font=CTK_FONT_MONO,
+            text_color=CTK_COLORS["text"],
+        )
+        self.res_readout.pack(side="right")
+
+        # 阻值输入 + 滑块 + 设置电阻（右对齐，与下方手动触发对齐）
+        value_frame = ctk.CTkFrame(inner, fg_color="transparent")
+        value_frame.pack(fill="x", pady=(0, 8))
 
         self.value_str = tk.StringVar(value="7500")
-        self.value_entry = ttk.Entry(value_frame, width=15, textvariable=self.value_str)
-        self.value_entry.pack(side=tk.LEFT, padx=5)
-        
+        self.value_entry = ctk.CTkEntry(
+            value_frame,
+            width=82,
+            height=30,
+            corner_radius=8,
+            font=CTK_FONT_MONO,
+            textvariable=self.value_str,
+            fg_color=CTK_COLORS["input_bg"],
+            border_color=CTK_COLORS["border"],
+            text_color=CTK_COLORS["text"],
+        )
+        self.value_entry.pack(side="left", padx=(0, 10))
         self.value_entry.bind("<KeyRelease>", self.on_entry_change)
-        self.value_entry.bind("<Return>", lambda e: self.set_value())
-        
-        # 滑动条
+        self.value_entry.bind("<Return>", lambda _e: self.set_value())
+
         self.value_var = tk.DoubleVar(value=7500.0)
-        self.value_scale = ttk.Scale(
+        self.value_scale = ctk.CTkSlider(
             value_frame,
             from_=100,
             to=7500,
-            orient=tk.HORIZONTAL, 
-            length=200,
+            number_of_steps=74,
             variable=self.value_var,
-            command=self.update_entry_from_scale
+            command=self.update_entry_from_scale,
+            progress_color=CTK_COLORS["primary"],
+            button_color=CTK_COLORS["primary"],
+            button_hover_color=CTK_COLORS["primary_hover"],
         )
-        self.value_scale.pack(side=tk.LEFT, padx=10)
-        
-        # 绑定事件：释放鼠标时发送指令
-        self.value_scale.bind("<ButtonRelease-1>", lambda e: self.set_value())
-        # 绑定滚轮：滚动时调整数值（但不立即发送指令，避免频繁通信）
+        self.value_scale.pack(side="left", fill="x", expand=True, padx=(0, 10))
+        self.value_scale.bind("<ButtonRelease-1>", lambda _e: self.set_value())
         self.value_scale.bind("<MouseWheel>", self.on_mouse_wheel)
-        
-        self.set_button = ttk.Button(value_frame, text="设置电阻", width=12, command=self.set_value)
-        self.set_button.pack(side=tk.RIGHT, padx=(8, 0))
-        self._output_state_callback = None
-        
-        # 开关控制
-        self.switch_frame = ttk.Frame(self)
-        self.switch_frame.pack(fill=tk.X, pady=5)
-        
-        ttk.Label(self.switch_frame, text="输入状态:", width=15).pack(side=tk.LEFT, padx=5)
-        
+
+        self.set_button = ctk.CTkButton(
+            value_frame,
+            text="设置电阻",
+            width=self.ACTION_BTN_WIDTH,
+            height=30,
+            corner_radius=8,
+            font=CTK_FONT_SMALL,
+            fg_color=CTK_COLORS["btn_sec"],
+            hover_color=CTK_COLORS["btn_sec_hover"],
+            text_color=CTK_COLORS["text"],
+            border_color=CTK_COLORS["btn_sec_border"],
+            border_width=1,
+            command=self.set_value,
+        )
+        self.set_button.pack(side="right")
+
+        # 开关行（右侧留给 MainWindow 放入同宽「手动触发采集」按钮）
+        self.switch_frame = ctk.CTkFrame(inner, fg_color="transparent")
+        self.switch_frame.pack(fill="x")
+
+        ctk.CTkLabel(
+            self.switch_frame,
+            text="输入状态",
+            font=CTK_FONT_UI,
+            text_color=CTK_COLORS["muted"],
+        ).pack(side="left", padx=(0, 10))
+
         self.output_var = tk.BooleanVar(value=False)
-        self.output_switch = ttk.Checkbutton(
-            self.switch_frame, 
+        self.output_switch = ctk.CTkSwitch(
+            self.switch_frame,
             text="OFF",
-            width=10,
+            font=CTK_FONT_MONO,
             variable=self.output_var,
             command=self.toggle_output,
-            style="Switch.TCheckbutton"
+            progress_color=CTK_COLORS["success"],
+            text_color=CTK_COLORS["text"],
         )
-        self.output_switch.pack(side=tk.LEFT, padx=5)
-        
+        self.output_switch.pack(side="left")
+
+    def set_title(self, text: str, active: bool = False):
+        self.title_label.configure(
+            text=text,
+            text_color=CTK_COLORS["text"] if active else CTK_COLORS["muted"],
+        )
+
     def enable_controls(self, ensure_mode=False):
         was_enabled = self._controls_enabled
         self._controls_enabled = True
-        self.value_entry.config(state=tk.NORMAL)
-        self.value_scale.config(state=tk.NORMAL)
-        self.set_button.config(state=tk.NORMAL)
-        self.output_switch.config(state=tk.NORMAL)
+        self.value_entry.configure(state="normal")
+        self.value_scale.configure(state="normal")
+        self.set_button.configure(state="normal")
+        self.output_switch.configure(state="normal")
 
-        # 仅在需要或刚从禁用切换为启用时确保 CR 模式，避免状态同步时重复发 VISA 指令
         if ensure_mode or not was_enabled:
             def init_mode():
                 try:
-                    success, msg = self.controller.set_load_mode("CR")
-                    if success:
+                    ok, msg = self.controller.set_load_mode("CR")
+                    if ok:
                         self.current_mode = "CR"
-                        logging.info(f"控制面板已确保 CR 模式: {msg}")
+                        logging.info("控制面板已确保 CR 模式: %s", msg)
                     else:
-                        logging.warning(f"控制面板设置 CR 模式失败: {msg}")
-                except Exception as e:
-                    logging.error(f"控制面板模式设置异常: {e}")
+                        logging.warning("控制面板设置 CR 模式失败: %s", msg)
+                except Exception as exc:
+                    logging.error("控制面板模式设置异常: %s", exc)
+
             threading.Thread(target=init_mode, daemon=True).start()
 
     def disable_controls(self):
         self._controls_enabled = False
-        self.value_entry.config(state=tk.DISABLED)
-        self.value_scale.config(state=tk.DISABLED)
-        self.set_button.config(state=tk.DISABLED)
-        self.output_switch.config(state=tk.DISABLED)
+        self.value_entry.configure(state="disabled")
+        self.value_scale.configure(state="disabled")
+        self.set_button.configure(state="disabled")
+        self.output_switch.configure(state="disabled")
 
     def on_mouse_wheel(self, event):
-        if str(self.value_scale['state']) == 'disabled':
+        if not self._controls_enabled:
             return
-            
-        # 计算新的值，根据滚轮方向
-        current = self.value_var.get()
-        # event.delta 在 Windows 上通常是 120 的倍数
-        # 步长与 Config.RESISTANCE_STEP 保持一致
         step = Config.RESISTANCE_STEP if event.delta > 0 else -Config.RESISTANCE_STEP
-        
-        new_val = current + step
-        new_val = max(100, min(7500, new_val))
-        
+        new_val = max(100, min(7500, self.value_var.get() + step))
         self.value_var.set(new_val)
         self.update_entry_from_scale(new_val)
-        
-        # 防抖发送指令 (100ms)
-        if hasattr(self, '_debounce_timer') and self._debounce_timer:
+        if hasattr(self, "_debounce_timer") and self._debounce_timer:
             self.after_cancel(self._debounce_timer)
         self._debounce_timer = self.after(100, self.set_value)
 
-    def on_entry_change(self, event):
+    def on_entry_change(self, _event=None):
         try:
             val = float(self.value_entry.get())
             if 100 <= val <= 7500:
                 self.value_var.set(val)
+                self.res_readout.configure(text=f"{int(val)} Ω")
         except ValueError:
             pass
 
     def update_entry_from_scale(self, value):
-        val = float(value)
-        self.value_str.set(f"{int(val)}")
+        val = int(round(float(value)))
+        self.value_str.set(str(val))
+        self.res_readout.configure(text=f"{val} Ω")
 
     def set_value(self):
         try:
             val_str = self.value_entry.get()
             val = float(val_str)
-            
             if not (100 <= val <= 7500):
                 messagebox.showerror("错误", "电阻值必须在 100-7500Ω 之间")
                 return
 
             def task():
                 try:
-                     # 直接设置电阻，不再每次都设置模式
-                     success, msg = self.controller.set_resistance(val_str)
-                     
-                     self.after(0, lambda: logging.info(msg) if success else messagebox.showerror("错误", msg))
-                except Exception as e:
-                    self.after(0, lambda: messagebox.showerror("错误", str(e)))
-            
+                    ok, msg = self.controller.set_resistance(val_str)
+                    self.after(
+                        0,
+                        lambda: logging.info(msg) if ok else messagebox.showerror("错误", msg),
+                    )
+                except Exception as exc:
+                    self.after(0, lambda e=str(exc): messagebox.showerror("错误", e))
+
             threading.Thread(target=task, daemon=True).start()
         except ValueError:
             messagebox.showerror("错误", "请输入有效的数字")
 
-    # --- 输出状态回调 ---
-
     def set_output_state_callback(self, callback):
-        """设置输出状态变化回调（由 MainWindow 传入）"""
         self._output_state_callback = callback
 
     def update_value_display(self, resistance):
-        """更新 UI 显示的电阻值（不发送到设备）"""
-        # StringVar.set() 和 DoubleVar.set() 无论 widget 什么状态都能生效
-        self.value_str.set(f"{int(resistance)}")
-        self.value_var.set(float(resistance))
+        val = int(float(resistance))
+        self.value_str.set(str(val))
+        self.value_var.set(float(val))
+        self.res_readout.configure(text=f"{val} Ω")
 
-    # --- 开关控制 ---
+    def sync_output_ui(self, is_on: bool):
+        state = "ON" if is_on else "OFF"
+        self.output_state = state
+        self.output_var.set(is_on)
+        self.output_switch.configure(text=state)
 
     def toggle_output(self):
-        # 注意：此时 output_var 已经被 Checkbutton 点击事件改变了
-        # 如果之前是 False(OFF)，点击后变成 True(ON)，我们希望执行 ON 操作
         target_state = "ON" if self.output_var.get() else "OFF"
-        
-        # 更新按钮文本
-        self.output_switch.config(text=target_state)
-        
+        self.output_switch.configure(text=target_state)
+
         def task():
             try:
-                success, msg = self.controller.toggle_output(target_state)
-                self.after(0, lambda: self._on_toggle_result(success, msg, target_state))
-            except Exception as e:
-                self.after(0, lambda: self._on_toggle_result(False, str(e), target_state))
-        
+                ok, msg = self.controller.toggle_output(target_state)
+            except Exception as exc:
+                ok, msg = False, str(exc)
+            self.after(0, lambda: self._on_toggle_result(ok, msg, target_state))
+
         threading.Thread(target=task, daemon=True).start()
 
     def _on_toggle_result(self, success, msg, target_state):
         if success:
             self.output_state = target_state
             logging.info(msg)
-            # 确保 UI 状态一致
-            self.output_switch.config(text=target_state)
+            self.output_switch.configure(text=target_state)
             self.output_var.set(target_state == "ON")
-
-            # 通知 MainWindow 输出状态变化（同步采集按钮状态等）
             if self._output_state_callback:
                 self._output_state_callback(target_state == "ON")
         else:
-            # 回滚
             logging.error(msg)
             messagebox.showerror("错误", msg)
-            revert_state = "OFF" if target_state == "ON" else "ON"
-            self.output_state = revert_state
-            self.output_switch.config(text=revert_state)
-            self.output_var.set(revert_state == "ON")
+            revert = "OFF" if target_state == "ON" else "ON"
+            self.output_state = revert
+            self.output_switch.configure(text=revert)
+            self.output_var.set(revert == "ON")
