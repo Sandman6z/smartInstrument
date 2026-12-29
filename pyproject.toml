@@ -1,6 +1,6 @@
 [project]
 name = "solar-panel-tester"
-version = "1.2.0"
+version = "2.0.0"
 description = "Automated solar panel IV/power testing tool using ITECH IT8811, Keithley DMM6500, and Keysight 34461A"
 authors = [
     { name = "Sandman Zhang", email = "zbnsandman@gmail.com" }
