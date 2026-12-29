@@ -36,7 +36,9 @@ class ConnectionManager:
         'keysight_34461a': {
             'keywords': ['34461A'],
             'display_name': 'KEYSIGHT 34461A',
+            'lan_ip_check': lambda r: Config.KEYSIGHT_IP in r,
             'probe_targets': [
+                f"TCPIP0::{Config.KEYSIGHT_IP}::inst0::INSTR",
                 f"TCPIP0::{Config.KEYSIGHT_HOSTNAME}::inst0::INSTR",
                 f"TCPIP0::{Config.KEYSIGHT_HOSTNAME}::hislip0::INSTR",
             ],
@@ -48,21 +50,31 @@ class ConnectionManager:
         self._scan_lock = threading.Lock()
 
     def _get_idn(self, resource):
-        """获取设备的 *IDN? 响应。修复了原版在异常时不关闭资源的问题。"""
+        """获取设备的 *IDN? 响应。
+
+        返回 (opened: bool, idn: Optional[str])：
+        - opened=False 表示 open_resource 失败（例如已拔出的幽灵/缓存设备 VI_ERROR_RSRC_NFOUND），应直接过滤；
+        - opened=True 但 idn=None 表示设备在线但 *IDN? 无响应。
+        """
         dev = None
         try:
-            dev = self.rm.open_resource(resource)
+            dev = self.rm.open_resource(resource, open_timeout=2000)
             dev.timeout = Config.CONNECTION_TIMEOUT
+        except Exception as e:
+            logging.debug(f"资源无法打开（幽灵或离线设备），跳过 {resource}: {e}")
+            return False, None
+
+        try:
             idn = None
-            for i in range(3):
+            for _ in range(3):
                 try:
                     idn = dev.query("*IDN?").strip()
                     break
                 except Exception:
-                    time.sleep(0.5)
-            return idn
+                    time.sleep(0.3)
+            return True, idn
         except Exception:
-            return None
+            return True, None
         finally:
             if dev:
                 try:
@@ -71,15 +83,15 @@ class ConnectionManager:
                     pass
 
     def _probe_device(self, resource, keywords):
-        """探测指定地址是否为已知设备。修复了原版异常时泄漏资源的问题。"""
+        """探测指定地址是否为已知设备，匹配成功时返回完整 *IDN? 字符串，否则返回 None。"""
         dev = None
         try:
-            dev = self.rm.open_resource(resource)
+            dev = self.rm.open_resource(resource, open_timeout=2000)
             dev.timeout = 2000
             idn = dev.query("*IDN?").strip()
-            return any(kw in idn for kw in keywords)
+            return idn if any(kw in idn for kw in keywords) else None
         except Exception:
-            return False
+            return None
         finally:
             if dev:
                 try:
@@ -109,7 +121,11 @@ class ConnectionManager:
                     return None
 
                 logging.info(f"扫描设备: {resource}")
-                idn = self._get_idn(resource)
+                opened, idn = self._get_idn(resource)
+                if not opened:
+                    logging.info(f"  跳过离线/幽灵设备: {resource}")
+                    return None
+
                 connection_type = "LAN" if "TCPIP" in resource else "USB"
 
                 if not idn:
@@ -171,12 +187,18 @@ class ConnectionManager:
                         if target_addr in resources:
                             continue
                         def make_probe(k, conf, addr):
-                            if self._probe_device(addr, conf['keywords']):
+                            idn = self._probe_device(addr, conf['keywords'])
+                            if idn:
+                                parts = idn.split(',')
+                                manufacturer = parts[0].strip() if len(parts) > 0 else ""
+                                model = parts[1].strip() if len(parts) > 1 else ""
+                                serial = parts[2].strip() if len(parts) > 2 else ""
                                 entry = DeviceEntry(
                                     device_key=k,
                                     display_name=f"{conf['display_name']} (LAN: {addr.split('::')[1]})",
                                     resource=addr, connection_type="LAN",
-                                    serial_number="", idn_response=""
+                                    serial_number=serial, idn_response=idn,
+                                    manufacturer=manufacturer, model=model,
                                 )
                                 return entry, k, entry.display_name
                             return None
@@ -211,7 +233,19 @@ class ConnectionManager:
 
                         if matched_key:
                             logging.info(f"  识别为 {matched_key} ({entry.connection_type}, SN: {entry.serial_number or 'N/A'})")
-                            identified_devices[matched_key][entry.connection_type] = display_text
+                            existing_entry = identified_devices[matched_key][entry.connection_type]
+
+                            def _entry_score(e):
+                                # 优先级：有 IDN 响应 > 直连固定 IP（非 .local / hislip）> 其他
+                                is_direct_ip = (
+                                    e.connection_type == "LAN"
+                                    and ".local" not in e.resource.lower()
+                                    and "hislip" not in e.resource.lower()
+                                )
+                                return (1 if e.idn_response else 0, 1 if is_direct_ip else 0)
+
+                            if existing_entry is None or _entry_score(entry) > _entry_score(existing_entry):
+                                identified_devices[matched_key][entry.connection_type] = entry
                         else:
                             logging.info(f"  未匹配已知设备: {display_text}")
 
@@ -221,13 +255,19 @@ class ConnectionManager:
                     except Exception as e:
                         logging.error(f"扫描任务异常: {e}")
 
-            # 最终选择（优先 LAN）
-            it8811_dev = identified_devices['it8811']['LAN'] or identified_devices['it8811']['USB']
-            dmm_dev = identified_devices['dmm6500']['LAN'] or identified_devices['dmm6500']['USB']
-            keysight_dev = identified_devices['keysight_34461a']['LAN'] or identified_devices['keysight_34461a']['USB']
+            # 最终选择（优先 LAN，其次有 IDN 的 USB）
+            def _pick_display(key):
+                lan = identified_devices[key]['LAN']
+                usb = identified_devices[key]['USB']
+                chosen = lan or usb
+                return chosen.display_name if chosen else None
+
+            it8811_dev = _pick_display('it8811')
+            dmm_dev = _pick_display('dmm6500')
+            keysight_dev = _pick_display('keysight_34461a')
 
             for key in self.DEVICE_CONFIGS:
-                dev = identified_devices[key]['LAN'] or identified_devices[key]['USB']
+                dev = _pick_display(key)
                 if dev:
                     logging.info(f"最终选择 {key}: {dev}")
 
