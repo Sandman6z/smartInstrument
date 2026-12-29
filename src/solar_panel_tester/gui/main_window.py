@@ -4,14 +4,16 @@ import threading
 import logging
 import os
 import time
+from datetime import datetime
 from ..config import Config
 from ..connection.diagnostics import check_local_network
+from ..data.manager import is_ocv_stabilized, should_record_auto_point
 from .components.about_dialog import AboutDialog
 from .components.connection_guide import ConnectionGuideDialog
 from .components.connection_panel import ConnectionPanel
 from .components.control_panel import ControlPanel
 from .components.data_panel import DataPanel
-from .theme import apply_theme
+from .theme import PRIMARY_BTN, WARN_BTN, apply_theme
 
 class MainWindow:
     def __init__(self, root, device_controller, data_manager):
@@ -26,6 +28,8 @@ class MainWindow:
         
         self.is_collecting = False
         self._stop_collecting = False
+        self.manual_mode = False
+        self.auto_collect_start_time: str | None = None
         self._last_network_report = None
         self._guide_dialog = None
 
@@ -50,27 +54,74 @@ class MainWindow:
         )
         self.connection_panel.pack(fill=tk.X, pady=5)
         
-        # 2. 控制面板
-        self.control_panel = ControlPanel(main_frame, self.device_controller)
-        self.control_panel.set_auto_collect_callback(self.auto_collect)
-        self.control_panel.set_stop_collect_callback(self.stop_auto_collect)
-        self.control_panel.set_output_state_callback(self.on_output_state_changed)
-        self.control_panel.pack(fill=tk.X, pady=5)
-        
-        # 3. 手动触发
-        trigger_frame = ttk.LabelFrame(main_frame, text="手动触发", padding="10")
+        # 2. 数据采集：左半侧独留给「全自动采集」一个按钮，右侧为手动模式（含 IT8811 控制与手动触发）及开路电压
+        trigger_frame = ttk.LabelFrame(main_frame, text="数据采集", padding="10")
         trigger_frame.pack(fill=tk.X, pady=5)
-        
-        self.trigger_button = ttk.Button(
-            trigger_frame,
-            text="手动触发采集",
-            command=self.manual_trigger,
-            style="Accent.TButton"
+
+        trigger_frame.columnconfigure(0, weight=1)
+        trigger_frame.columnconfigure(1, weight=0)
+        trigger_frame.columnconfigure(2, weight=0)
+        trigger_frame.rowconfigure(0, weight=1)
+
+        left_auto_frame = ttk.Frame(trigger_frame)
+        left_auto_frame.grid(row=0, column=0, sticky="nsew", padx=(8, 20), pady=4)
+
+        self.auto_collect_button = tk.Button(
+            left_auto_frame,
+            text="▶ 全自动采集",
+            command=self.on_auto_collect_clicked,
+            padx=24,
+            pady=14,
+            **PRIMARY_BTN,
         )
-        self.trigger_button.pack(pady=10)
+        self.auto_collect_button.pack(expand=True)
+        self.auto_collect_button.config(state=tk.DISABLED)
+
+        ttk.Separator(trigger_frame, orient=tk.VERTICAL).grid(
+            row=0, column=1, sticky="ns", pady=2
+        )
+
+        right_manual_frame = ttk.Frame(trigger_frame)
+        right_manual_frame.grid(row=0, column=2, sticky="ns", padx=(20, 4), pady=2)
+
+        manual_top_row = ttk.Frame(right_manual_frame)
+        manual_top_row.pack(fill=tk.X, pady=(0, 8))
+
+        self.manual_mode_button = ttk.Button(
+            manual_top_row,
+            text="手动模式",
+            command=self.toggle_manual_mode,
+        )
+        self.manual_mode_button.pack(side=tk.LEFT)
+        self.manual_mode_button.config(state=tk.DISABLED)
+
+        self.ocv_button = ttk.Button(
+            manual_top_row,
+            text="测开路电压 (OCV)",
+            command=self.measure_ocv,
+        )
+        self.ocv_button.pack(side=tk.RIGHT)
+        self.ocv_button.config(state=tk.DISABLED)
+
+        ttk.Separator(manual_top_row, orient=tk.VERTICAL).pack(
+            side=tk.RIGHT, fill=tk.Y, padx=16, pady=2
+        )
+
+        # IT8811 控制面板与手动触发采集同属右侧手动模式区域（启动默认禁用，点击「手动模式」后启用）
+        self.control_panel = ControlPanel(right_manual_frame, self.device_controller)
+        self.control_panel.set_output_state_callback(self.on_output_state_changed)
+        self.control_panel.pack(fill=tk.X)
+
+        self.trigger_button = ttk.Button(
+            self.control_panel.switch_frame,
+            text="手动触发采集",
+            width=12,
+            command=self.manual_trigger,
+        )
+        self.trigger_button.pack(side=tk.RIGHT, padx=(8, 0))
         self.trigger_button.config(state=tk.DISABLED)
         
-        # 4. 数据面板
+        # 3. 数据面板
         self.data_panel = DataPanel(main_frame, self.data_manager)
         self.data_panel.pack(fill=tk.BOTH, expand=True, pady=5)
 
@@ -81,6 +132,7 @@ class MainWindow:
         file_menu.add_separator()
         file_menu.add_command(label="退出", command=self.on_closing)
         menubar.add_cascade(label="文件", menu=file_menu)
+
         self.root.config(menu=menubar)
         self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
 
@@ -253,43 +305,155 @@ class MainWindow:
 
     def on_output_state_changed(self, is_on: bool):
         """输出状态变化回调（来自 ControlPanel）"""
+        if not is_on and self.is_collecting:
+            self.stop_auto_collect()
         self._sync_trigger_button()
-        # 输出 OFF 时同步禁用自动采集
-        if not is_on:
-            self.control_panel.disable_auto_collect()
-        else:
-            # 输出 ON 时，如果全部设备已连接才启用
-            all_connected = (
-                self.device_controller.it8811_connected and
-                self.device_controller.dmm6500_connected and
-                self.device_controller.keysight_34461a_connected
+
+    def _set_collecting_button_state(self, collecting: bool):
+        """切换全自动采集按钮外观为「开始 / 停止」。"""
+        if collecting:
+            self.auto_collect_button.config(
+                text="■ 停止采集",
+                **{k: WARN_BTN[k] for k in ("bg", "fg", "activebackground", "activeforeground", "highlightthickness", "highlightbackground")},
+                state=tk.NORMAL,
             )
-            if all_connected:
-                self.control_panel.enable_auto_collect()
+        else:
+            self.auto_collect_button.config(
+                text="▶ 全自动采集",
+                **{k: PRIMARY_BTN[k] for k in ("bg", "fg", "activebackground", "activeforeground")},
+                highlightthickness=0,
+            )
+
+    def on_auto_collect_clicked(self):
+        if self.is_collecting:
+            self.stop_auto_collect()
+        else:
+            self.auto_collect()
+
+    def toggle_manual_mode(self):
+        """切换手动模式：启用/禁用 IT8811 手动控制与手动触发采集。"""
+        if self.is_collecting:
+            return
+        if not self.device_controller.it8811_connected:
+            return
+        self.manual_mode = not self.manual_mode
+        logging.info("已%s手动模式", "进入" if self.manual_mode else "退出")
+        self._sync_trigger_button()
 
     def _sync_trigger_button(self):
-        """手动触发按钮状态：全部设备已连接 + 输出 ON 才可点击"""
-        all_connected = (
-            self.device_controller.it8811_connected and
-            self.device_controller.dmm6500_connected and
-            self.device_controller.keysight_34461a_connected
-        )
+        """统一同步采集按钮与 IT8811 手动控制状态。
+
+        - 全自动采集：三台设备均已连接即可直接启动（默认模式）
+        - 手动模式按钮：IT8811 已连接且未在采集中即可切换
+        - IT8811 控制面板：仅在「手动模式」开启且 IT8811 已连接时启用
+        - 手动触发采集：手动模式已开启 + 三台设备均已连接 + 输出 ON
+        - 测开路电压 (OCV)：DMM6500 已连接即可
+        """
+        it8811_ok = self.device_controller.it8811_connected
+        dmm_ok = self.device_controller.dmm6500_connected
+        all_connected = it8811_ok and dmm_ok and self.device_controller.keysight_34461a_connected
         output_on = self.control_panel.output_state == "ON"
-        if all_connected and output_on:
-            self.trigger_button.config(state=tk.NORMAL)
+
+        if not it8811_ok and self.manual_mode:
+            self.manual_mode = False
+
+        # IT8811 手动控制面板仅在手动模式下启用
+        if it8811_ok and self.manual_mode and not self.is_collecting:
+            self.control_panel.config(text="IT8811 手动控制（已启用）")
+            self.control_panel.enable_controls()
         else:
-            self.trigger_button.config(state=tk.DISABLED)
+            self.control_panel.config(text="IT8811 手动控制（点击「手动模式」启用）")
+            self.control_panel.disable_controls()
+
+        self.manual_mode_button.config(
+            text="手动模式 ✓" if self.manual_mode else "手动模式",
+            state=tk.NORMAL if (it8811_ok and not self.is_collecting) else tk.DISABLED,
+        )
+        self.trigger_button.config(
+            state=tk.NORMAL if (all_connected and self.manual_mode and output_on and not self.is_collecting) else tk.DISABLED
+        )
+        if not self.is_collecting:
+            self.auto_collect_button.config(state=tk.NORMAL if all_connected else tk.DISABLED)
+        self.ocv_button.config(state=tk.NORMAL if (dmm_ok and not self.is_collecting) else tk.DISABLED)
+
+    def measure_ocv(self):
+        """测开路电压 (OCV)：自动断开 IT8811 负载，读取 DMM6500 电压并记为 ∞。"""
+        if self.is_collecting:
+            return
+        if not self.device_controller.dmm6500_connected:
+            messagebox.showerror("错误", "请先连接 DMM6500 万用表")
+            return
+
+        self.is_collecting = True
+        self.ocv_button.config(state=tk.DISABLED)
+        self.trigger_button.config(state=tk.DISABLED)
+        self.manual_mode_button.config(state=tk.DISABLED)
+        self.auto_collect_button.config(state=tk.DISABLED)
+
+        def task():
+            try:
+                # 若 IT8811 已连接，先强制断开负载确保是开路状态
+                if self.device_controller.it8811_connected:
+                    off_ok, off_msg = self.device_controller.toggle_output("OFF")
+                    if not off_ok:
+                        self.root.after(
+                            0,
+                            lambda m=off_msg: messagebox.showerror(
+                                "错误", f"断开 IT8811 负载失败: {m}"
+                            ),
+                        )
+                        return
+
+                    def _sync_off_ui():
+                        self.control_panel.output_state = "OFF"
+                        self.control_panel.output_var.set(False)
+                        self.control_panel.output_switch.config(text="OFF")
+
+                    self.root.after(0, _sync_off_ui)
+                    time.sleep(0.3)
+
+                volt_ok, voltage = self.device_controller.get_voltage()
+                if not volt_ok:
+                    self.root.after(
+                        0,
+                        lambda v=voltage: messagebox.showerror(
+                            "错误", f"获取开路电压失败: {v}"
+                        ),
+                    )
+                    return
+
+                try:
+                    voltage_str = f"{float(voltage):.4f}"
+                except (ValueError, TypeError):
+                    voltage_str = str(voltage)
+
+                success, count = self.data_manager.record_data("∞", voltage_str, "")
+                if success:
+                    self.root.after(
+                        0,
+                        lambda c=count, v=voltage_str: self.data_panel.add_data_column(
+                            c, "∞", v, ""
+                        ),
+                    )
+                    logging.info("测得开路电压 (OCV): %s V（已标记电阻为 ∞）", voltage_str)
+                else:
+                    logging.error("记录开路电压失败: %s", count)
+
+            except Exception as exc:
+                logging.error("测开路电压异常: %s", exc)
+                self.root.after(
+                    0, lambda e=str(exc): messagebox.showerror("错误", f"测开路电压异常: {e}")
+                )
+            finally:
+                self.is_collecting = False
+                self.root.after(0, self._sync_trigger_button)
+
+        threading.Thread(target=task, daemon=True).start()
 
     def on_device_status_change(self, device_type, connected):
-        """设备连接状态变化"""
-        # IT8811 连接状态影响控制面板
-        if device_type == 'it8811':
-            if connected:
-                self.control_panel.enable_controls()
-            else:
-                self.control_panel.disable_controls()
-
-        # 手动触发按钮同时受连接状态和输出状态影响
+        """设备连接状态变化：默认不自动开启 IT8811 手动控制，由「手动模式」显式控制。"""
+        if device_type == 'it8811' and not connected:
+            self.manual_mode = False
         self._sync_trigger_button()
 
     def _update_device_status(self, device_key, success, msg):
@@ -304,7 +468,9 @@ class MainWindow:
         
         # 禁用按钮
         self.trigger_button.config(state=tk.DISABLED)
-        self.control_panel.disable_auto_collect()
+        self.manual_mode_button.config(state=tk.DISABLED)
+        self.auto_collect_button.config(state=tk.DISABLED)
+        self.ocv_button.config(state=tk.DISABLED)
         
         def task():
             try:
@@ -358,8 +524,7 @@ class MainWindow:
                 logging.error(f"触发失败: {e}")
             finally:
                 self.is_collecting = False
-                self.root.after(0, lambda: self.trigger_button.config(state=tk.NORMAL))
-                self.root.after(0, lambda: self.control_panel.enable_auto_collect())
+                self.root.after(0, self._sync_trigger_button)
         
         # 使用持久化的线程池或单独线程（这里暂时保持单独线程，因为 threading.Thread 开销相对 VISA I/O 较小）
         # 如果频繁触发，建议在 MainWindow __init__ 中 self.executor = ThreadPoolExecutor(max_workers=1)
@@ -370,12 +535,22 @@ class MainWindow:
         self._stop_collecting = True
         logging.info("用户请求停止自动采集")
 
+    def _sync_output_switch_ui(self, is_on: bool):
+        state = "ON" if is_on else "OFF"
+        self.control_panel.output_state = state
+        self.control_panel.output_var.set(is_on)
+        self.control_panel.output_switch.config(text=state)
+
     def auto_collect(self):
-        """自动采集：从当前电阻开始，每次减100Ω，间隔1s，测量V×I，差值>20时记录"""
+        """全自动采集：
+        1. 先断开负载，连续采样开路电压直至稳定，记录为 ∞；
+        2. 开启负载并从 7500Ω 开始按步长递减至 100Ω，起点/终点必记，其余每降低 ΔV（默认0.1V）记录一次。
+        """
         if self.is_collecting:
             return
         self.is_collecting = True
         self._stop_collecting = False
+        self.auto_collect_start_time = None
 
         # 检查设备是否全部连接
         if not (self.device_controller.it8811_connected and
@@ -385,47 +560,111 @@ class MainWindow:
             self.is_collecting = False
             return
 
-        # 禁用触发按钮，切换自动采集按钮为停止状态
+        # 退出手动模式并禁用其它触发按钮，将全自动按钮切换为「■ 停止采集」
+        self.manual_mode = False
         self.trigger_button.config(state=tk.DISABLED)
+        self.manual_mode_button.config(state=tk.DISABLED)
+        self.ocv_button.config(state=tk.DISABLED)
         self.control_panel.disable_controls()
-        self.control_panel.set_collecting_state(True)
-        self.control_panel.enable_auto_collect()  # 确保停止按钮可点击
+        self._set_collecting_button_state(True)
 
         def task():
             try:
-                # 读取当前电阻值作为起点
-                try:
-                    current_res = float(self.control_panel.value_entry.get())
-                except (ValueError, AttributeError):
-                    current_res = 7500.0
+                # ── 阶段 1：断开负载并连续采样开路电压（OCV）直至稳定 ──
+                off_ok, off_msg = self.device_controller.toggle_output("OFF")
+                if not off_ok:
+                    self.root.after(
+                        0, lambda m=off_msg: messagebox.showerror("错误", f"断开负载测开路电压失败: {m}")
+                    )
+                    return
+                self.root.after(0, lambda: self._sync_output_switch_ui(False))
 
-                # 如果当前值已经小于100，报错返回
-                if current_res < 100:
-                    self.root.after(0, lambda: messagebox.showwarning("提示", "当前电阻已低于 100Ω，无法自动采集"))
+                ocv_samples: list[float] = []
+                max_ocv = Config.OCV_STABLE_MAX_SAMPLES
+                consec = Config.OCV_STABLE_CONSECUTIVE
+                tol_v = Config.OCV_STABLE_TOLERANCE_V
+                interval_s = Config.OCV_SAMPLE_INTERVAL_S
+
+                ocv_stabilized = False
+                for _ in range(max_ocv):
+                    if self._stop_collecting:
+                        self.root.after(0, lambda: logging.info("全自动采集在开路电压阶段被停止"))
+                        return
+                    time.sleep(interval_s)
+                    volt_ok, volt_raw = self.device_controller.get_voltage()
+                    if not volt_ok:
+                        logging.warning(f"开路电压采样失败: {volt_raw}")
+                        continue
+                    try:
+                        ocv_samples.append(float(volt_raw))
+                    except (ValueError, TypeError):
+                        continue
+                    if is_ocv_stabilized(ocv_samples, consecutive=consec, tolerance_v=tol_v):
+                        ocv_stabilized = True
+                        logging.info(f"开路电压已稳定（共采样 {len(ocv_samples)} 次）")
+                        break
+
+                if not ocv_samples:
+                    self.root.after(0, lambda: messagebox.showerror("错误", "未获取到有效开路电压，自动采集终止"))
                     return
 
-                # 向下取整到最近的步长的倍数，确保从完整档位开始
-                step = Config.RESISTANCE_STEP
-                current_res = int(current_res // step * step)
-                if current_res < 100:
-                    current_res = 100
+                if ocv_stabilized:
+                    tail = ocv_samples[-consec:]
+                    ocv_val = sum(tail) / len(tail)
+                    ocv_note = f"已稳定取最近 {len(tail)} 次均值"
+                else:
+                    ocv_val = ocv_samples[-1]
+                    ocv_note = f"采样 {len(ocv_samples)} 次后仍波动，取最后一次读数"
 
-                prev_power = None
+                ocv_str = f"{ocv_val:.4f}"
+                if self.auto_collect_start_time is None:
+                    self.auto_collect_start_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                ok_ocv, count_ocv = self.data_manager.record_data("∞", ocv_str, "")
+                if ok_ocv:
+                    self.root.after(
+                        0,
+                        lambda c=count_ocv, v=ocv_str: self.data_panel.add_data_column(c, "∞", v, ""),
+                    )
+                    logging.info(f"全自动采集已记录开路电压 (OCV): {ocv_str} V（{ocv_note}）")
+                else:
+                    logging.error(f"记录开路电压失败: {count_ocv}")
+
+                if self._stop_collecting:
+                    return
+
+                # ── 阶段 2：先设 7500Ω 再开启负载，逐档递减至 100Ω ──
+                start_res = Config.AUTO_COLLECT_START_RESISTANCE
+                min_res = Config.AUTO_COLLECT_MIN_RESISTANCE
+                step = Config.RESISTANCE_STEP
+                delta_v = Config.AUTO_COLLECT_DELTA_V
+
+                ok_res, msg_res = self.device_controller.set_resistance(str(start_res))
+                if not ok_res:
+                    self.root.after(0, lambda m=msg_res: messagebox.showerror("错误", f"设置起始电阻 {start_res}Ω 失败: {m}"))
+                    return
+                self.root.after(0, lambda r=start_res: self.control_panel.update_value_display(r))
+
+                on_ok, on_msg = self.device_controller.toggle_output("ON")
+                if not on_ok:
+                    self.root.after(0, lambda m=on_msg: messagebox.showerror("错误", f"开启负载输出失败: {m}"))
+                    return
+                self.root.after(0, lambda: self._sync_output_switch_ui(True))
+
+                current_res = start_res
+                last_recorded_voltage = None
+                recorded_count = 0
                 all_connected = True
 
-                while current_res >= 100 and all_connected:
-                    # 检查是否被用户手动停止
+                while current_res >= min_res and all_connected:
                     if self._stop_collecting:
                         self.root.after(0, lambda: logging.info("自动采集已被用户手动停止"))
                         break
 
-                    # 设置电阻
                     success, msg = self.device_controller.set_resistance(str(int(current_res)))
                     if not success:
                         self.root.after(0, lambda m=msg: logging.error(f"设置电阻失败: {m}"))
                         break
 
-                    # 更新 UI 显示当前电阻值
                     self.root.after(0, lambda r=current_res: self.control_panel.update_value_display(r))
 
                     # 等待 1 秒（每0.2s检查一次停止标志，提升响应速度）
@@ -437,7 +676,6 @@ class MainWindow:
                         self.root.after(0, lambda: logging.info("自动采集已被用户手动停止"))
                         break
 
-                    # 测量数据
                     measurements = self.device_controller.get_all_measurements(
                         default_resistance=str(int(current_res))
                     )
@@ -447,84 +685,81 @@ class MainWindow:
 
                     if not volt_success:
                         logging.error(f"获取电压失败: {voltage_str}")
-                        # 这里可能设备已断开，检查一下
                         if not self.device_controller.dmm6500_connected:
                             all_connected = False
                             self.root.after(0, lambda: messagebox.showerror("错误", "DMM6500 连接已断开，自动采集终止"))
                             break
-                        # 单次电压读取失败但设备还在，继续下一步
                         current_res -= step
                         continue
 
-                    # 解析数值用于计算功率
                     try:
                         voltage_val = float(voltage_str)
                     except (ValueError, TypeError):
                         current_res -= step
                         continue
 
-                    try:
-                        current_val = float(current_str) if curr_success else 0.0
-                    except (ValueError, TypeError):
-                        current_val = 0.0
-
-                    # 计算功率 P = V × I (W)
-                    power = voltage_val * current_val
-
-                    # 格式化显示值
                     if curr_success:
                         try:
                             display_current = f"{float(current_str) * 1e6:.6f}"
-                        except:
+                        except (ValueError, TypeError):
                             display_current = ""
                     else:
                         display_current = ""
 
-                    try:
-                        display_voltage = f"{voltage_val:.4f}"
-                    except:
-                        display_voltage = str(voltage_str)
+                    display_voltage = f"{voltage_val:.4f}"
 
-                    # 判断是否记录（与上一次的差值 > 20）
-                    should_record = False
-                    if prev_power is not None:
-                        power_diff = abs(power - prev_power)
-                        if power_diff > 20:
-                            should_record = True
+                    is_last = (current_res - step) < min_res
+                    should_record = should_record_auto_point(
+                        voltage_val,
+                        last_recorded_voltage,
+                        delta_v=delta_v,
+                        is_last=is_last,
+                    )
 
                     if should_record:
+                        if self.auto_collect_start_time is None:
+                            self.auto_collect_start_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                         res_str = str(int(current_res))
                         success, count = self.data_manager.record_data(
                             res_str, display_voltage, display_current
                         )
                         if success:
-                            self.root.after(0, lambda c=count, r=res_str, v=display_voltage, i=display_current:
-                                self.data_panel.add_data_column(c, r, v, i))
-                            logging.info(f"自动采集记录: R={int(current_res)}, V={display_voltage}, I={display_current}, P={power:.4f}")
+                            last_recorded_voltage = voltage_val
+                            recorded_count += 1
+                            self.root.after(
+                                0,
+                                lambda c=count, r=res_str, v=display_voltage, i=display_current:
+                                    self.data_panel.add_data_column(c, r, v, i),
+                            )
+                            logging.info(
+                                f"全自动采集记录: R={int(current_res)}Ω, V={display_voltage}V, I={display_current}μA"
+                            )
                         else:
-                            logging.error(f"自动采集记录失败: {count}")
+                            logging.error(f"全自动采集记录失败: {count}")
                     else:
-                        logging.info(f"自动采集跳过: R={int(current_res)}, P={power:.4f}, ΔP={power - prev_power if prev_power else 0:.4f}")
+                        drop_v = last_recorded_voltage - voltage_val if last_recorded_voltage is not None else 0.0
+                        logging.info(
+                            f"全自动采集跳过: R={int(current_res)}Ω, V={display_voltage}V, ΔV={drop_v:.4f}V (<{delta_v:.2f}V)"
+                        )
 
-                    # 更新前一次功率值
-                    prev_power = power
-
-                    # 减少 step Ω
                     current_res -= step
 
-                # 循环结束
-                if current_res < 100 or not all_connected:
-                    self.root.after(0, lambda: logging.info("自动采集已完成"))
+                if current_res < min_res or not all_connected:
+                    self.root.after(
+                        0,
+                        lambda n=recorded_count: logging.info(
+                            f"全自动采集已完成：OCV + {n} 个带载点"
+                        ),
+                    )
 
             except Exception as e:
                 logging.error(f"自动采集异常: {e}")
-                self.root.after(0, lambda: messagebox.showerror("错误", f"自动采集异常: {str(e)}"))
+                self.root.after(0, lambda err=str(e): messagebox.showerror("错误", f"自动采集异常: {err}"))
             finally:
                 self.is_collecting = False
                 self._stop_collecting = False
-                self.root.after(0, lambda: self.trigger_button.config(state=tk.NORMAL))
-                self.root.after(0, lambda: self.control_panel.set_collecting_state(False))
-                self.root.after(0, lambda: self.control_panel.enable_controls())
+                self.root.after(0, lambda: self._set_collecting_button_state(False))
+                self.root.after(0, self._sync_trigger_button)
 
         threading.Thread(target=task, daemon=True).start()
 
