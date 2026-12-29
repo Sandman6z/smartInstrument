@@ -232,6 +232,8 @@ class MainWindow:
             self.root,
             controller=self.device_controller,
             network_report=self._last_network_report,
+            dut_kind="solar",
+            wiring_hint="最少 3 台仪器：网线接同一交换机，IT8811 用 USB 接电脑（太阳能板 I-V 测量）",
             on_rescan=self.on_rescan_clicked,
         )
 
