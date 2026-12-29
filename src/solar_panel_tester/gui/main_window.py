@@ -6,6 +6,7 @@ import os
 import time
 from ..config import Config
 from ..connection.diagnostics import check_local_network
+from .components.about_dialog import AboutDialog
 from .components.connection_guide import ConnectionGuideDialog
 from .components.connection_panel import ConnectionPanel
 from .components.control_panel import ControlPanel
@@ -84,6 +85,21 @@ class MainWindow:
         menubar.add_cascade(label="文件", menu=file_menu)
         self.root.config(menu=menubar)
         self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
+
+        help_menu = tk.Menu(menubar, tearoff=0)
+        help_menu.add_command(label="连接与组网指南...", command=self.open_connection_guide)
+        help_menu.add_separator()
+        help_menu.add_command(label="关于本软件...", command=self.open_about)
+        menubar.add_cascade(label="帮助", menu=help_menu)
+
+    def open_about(self):
+        """打开「关于本软件」对话框。"""
+        dlg = getattr(self, "_about_dialog", None)
+        if dlg is not None and dlg.winfo_exists():
+            dlg.lift()
+            dlg.focus_force()
+            return
+        self._about_dialog = AboutDialog(self.root)
 
     def scan_devices(self):
         """启动时扫描并自动连接"""
