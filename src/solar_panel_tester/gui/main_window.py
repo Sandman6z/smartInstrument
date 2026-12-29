@@ -7,12 +7,14 @@ import time
 from datetime import datetime
 from ..config import Config
 from ..connection.diagnostics import check_local_network
+from ..data.feishu import FeishuSheetsClient, load_feishu_config, parse_sheet_url
 from ..data.manager import is_ocv_stabilized, should_record_auto_point
 from .components.about_dialog import AboutDialog
 from .components.connection_guide import ConnectionGuideDialog
 from .components.connection_panel import ConnectionPanel
 from .components.control_panel import ControlPanel
 from .components.data_panel import DataPanel
+from .components.feishu_dialog import FeishuDialog
 from .theme import PRIMARY_BTN, WARN_BTN, apply_theme
 
 class MainWindow:
@@ -122,16 +124,26 @@ class MainWindow:
         self.trigger_button.config(state=tk.DISABLED)
         
         # 3. 数据面板
-        self.data_panel = DataPanel(main_frame, self.data_manager)
+        self.data_panel = DataPanel(
+            main_frame,
+            self.data_manager,
+            on_upload_feishu=self.upload_to_feishu,
+            on_open_feishu_settings=self.open_feishu_dialog,
+        )
         self.data_panel.pack(fill=tk.BOTH, expand=True, pady=5)
 
     def setup_menu(self):
         menubar = tk.Menu(self.root)
         file_menu = tk.Menu(menubar, tearoff=0)
         file_menu.add_command(label="保存数据到CSV", command=self.save_to_csv)
+        file_menu.add_command(label="上传数据到飞书", command=self.upload_to_feishu)
         file_menu.add_separator()
         file_menu.add_command(label="退出", command=self.on_closing)
         menubar.add_cascade(label="文件", menu=file_menu)
+
+        settings_menu = tk.Menu(menubar, tearoff=0)
+        settings_menu.add_command(label="飞书云文档设置...", command=self.open_feishu_dialog)
+        menubar.add_cascade(label="设置", menu=settings_menu)
 
         self.root.config(menu=menubar)
         self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
@@ -141,6 +153,85 @@ class MainWindow:
         help_menu.add_separator()
         help_menu.add_command(label="关于本软件...", command=self.open_about)
         menubar.add_cascade(label="帮助", menu=help_menu)
+
+    def open_feishu_dialog(self):
+        """打开飞书云文档同步设置对话框。"""
+        dlg = getattr(self, "_feishu_dialog", None)
+        if dlg is not None and dlg.winfo_exists():
+            dlg.lift()
+            dlg.focus_force()
+            return
+        self._feishu_dialog = FeishuDialog(
+            self.root,
+            self.data_manager,
+            get_test_timestamp=lambda: self.auto_collect_start_time,
+        )
+
+    def upload_to_feishu(self):
+        """使用已保存的飞书配置直接上传当前测试数据。"""
+        if not self.data_manager.data or self.data_manager.column_count == 0:
+            messagebox.showinfo("提示", "当前没有测试数据可上传")
+            return
+
+        cfg = load_feishu_config()
+        if not cfg.app_id or not cfg.app_secret:
+            messagebox.showinfo("请先配置飞书", "尚未配置 App ID / App Secret，请先在设置中填写。")
+            self.open_feishu_dialog()
+            return
+
+        try:
+            token, url_sheet_id = parse_sheet_url(cfg.spreadsheet_url)
+            sheet_id = cfg.sheet_id or url_sheet_id
+            if not sheet_id:
+                raise ValueError("尚未选择目标子表")
+        except Exception as exc:
+            messagebox.showerror("飞书配置错误", str(exc))
+            self.open_feishu_dialog()
+            return
+
+        resistances = list(self.data_manager.data[0])
+        voltages = list(self.data_manager.data[1])
+        currents = list(self.data_manager.data[2]) if len(self.data_manager.data) > 2 else []
+
+        self.data_panel.feishu_upload_button.config(state=tk.DISABLED)
+        test_timestamp = self.auto_collect_start_time
+
+        def task():
+            try:
+                client = FeishuSheetsClient(cfg.app_id, cfg.app_secret)
+                result = client.append_sample_block(
+                    token,
+                    sheet_id,
+                    resistances,
+                    voltages,
+                    currents,
+                    timestamp=test_timestamp,
+                    start_col=cfg.start_col,
+                    gap_rows=5,
+                )
+
+                def _ok():
+                    self.data_panel.feishu_upload_button.config(state=tk.NORMAL)
+                    ocv_note = "含 OCV + " if result["has_ocv"] else ""
+                    msg = (
+                        f"已成功追加 {result['sample_name']} 到飞书\n"
+                        f"子表：{sheet_id}｜行：R{result['start_row']}–R{result['end_row']}\n"
+                        f"数据：{ocv_note}{result['load_count']} 个带载点｜时间：{result['timestamp']}"
+                    )
+                    logging.info(msg.replace("\n", " "))
+                    messagebox.showinfo("上传成功", msg)
+
+                self.root.after(0, _ok)
+            except Exception as exc:
+                logging.error("上传飞书失败: %s", exc)
+
+                def _err(err=str(exc)):
+                    self.data_panel.feishu_upload_button.config(state=tk.NORMAL)
+                    messagebox.showerror("上传飞书失败", err)
+
+                self.root.after(0, _err)
+
+        threading.Thread(target=task, daemon=True).start()
 
     def open_about(self):
         """打开「关于本软件」对话框。"""

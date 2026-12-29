@@ -6,9 +6,17 @@ from ..theme import COLORS, FONT_MONO, FONT_UI_BOLD
 
 
 class DataPanel(ttk.LabelFrame):
-    def __init__(self, master, data_manager):
+    def __init__(
+        self,
+        master,
+        data_manager,
+        on_upload_feishu=None,
+        on_open_feishu_settings=None,
+    ):
         super().__init__(master, text="数据记录", padding="10")
         self.data_manager = data_manager
+        self._on_upload_feishu = on_upload_feishu
+        self._on_open_feishu_settings = on_open_feishu_settings
 
         self.create_widgets()
 
@@ -53,9 +61,24 @@ class DataPanel(ttk.LabelFrame):
         # ── Treeview（后 pack，填满剩余空间） ──
         self.tree.pack(fill=tk.BOTH, expand=True)
 
-        # ── 清除按钮 ──
+        # ── 操作按钮 ──
         clear_frame = ttk.Frame(self)
         clear_frame.pack(fill=tk.X, pady=5)
+
+        self.feishu_settings_button = ttk.Button(
+            clear_frame,
+            text="飞书设置...",
+            command=self._handle_open_feishu_settings,
+        )
+        self.feishu_settings_button.pack(side=tk.LEFT, padx=5)
+
+        self.feishu_upload_button = ttk.Button(
+            clear_frame,
+            text="上传到飞书",
+            command=self._handle_upload_feishu,
+            style="Accent.TButton",
+        )
+        self.feishu_upload_button.pack(side=tk.LEFT, padx=5)
 
         self.clear_data_button = ttk.Button(
             clear_frame,
@@ -63,6 +86,14 @@ class DataPanel(ttk.LabelFrame):
             command=self.confirm_clear_data,
         )
         self.clear_data_button.pack(side=tk.RIGHT, padx=5)
+
+    def _handle_open_feishu_settings(self):
+        if self._on_open_feishu_settings:
+            self._on_open_feishu_settings()
+
+    def _handle_upload_feishu(self):
+        if self._on_upload_feishu:
+            self._on_upload_feishu()
 
     def _setup_styles(self):
         """配置 Treeview 样式。"""
