@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: package-check-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   installed-package:
     runs-on: windows-latest
@@ -19,6 +23,8 @@ jobs:
           python-version: '3.11'
       - name: Install non-editable package
         run: uv sync --locked --no-dev --no-editable
+      - name: Syntax check (compileall)
+        run: uv run --no-sync python -m compileall -q src tests
       - name: Check installed entry points without launching the GUI
         run: >-
           uv run --no-sync python -I -c "from importlib.metadata import distribution;

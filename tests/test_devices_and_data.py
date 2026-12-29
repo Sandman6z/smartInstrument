@@ -107,7 +107,8 @@ class TestSolarPanelCore(unittest.TestCase):
             try:
                 ok, _, filename = dm.save_to_csv()
                 self.assertTrue(ok)
-                raw = open(filename, "rb").read()
+                with open(filename, "rb") as f:
+                    raw = f.read()
                 self.assertTrue(raw.startswith(b"\xef\xbb\xbf"))
                 text = raw.decode("utf-8-sig")
                 self.assertIn("IT8811 (电阻),500,400", text)
