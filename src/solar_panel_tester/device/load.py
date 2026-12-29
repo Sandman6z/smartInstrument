@@ -65,13 +65,17 @@ class IT8811(BaseInstrument):
             if mode not in cmd_map:
                 return False, "未知模式"
 
-            # IT8811 查询命令可能会超时，这里改为先设置短超时再尝试
-            try:
-                self.instrument.timeout = 1000  # 1秒超时
-                val = self.query(cmd_map[mode])
-                return True, val
-            finally:
-                self.instrument.timeout = self.timeout  # 恢复原超时
+            # IT8811 查询命令可能会超时，加锁保护并在短超时内尝试
+            with self._io_lock:
+                if not self.instrument:
+                    return False, "Device not connected"
+                try:
+                    self.instrument.timeout = 1000  # 1秒超时
+                    val = self.query(cmd_map[mode])
+                    return True, val
+                finally:
+                    if self.instrument:
+                        self.instrument.timeout = self.timeout  # 恢复原超时
         except Exception as e:
             return False, str(e)
 
@@ -106,13 +110,16 @@ class IT8811(BaseInstrument):
             time.sleep(0.3)
 
             # 尝试查询输入状态（IT8811 可能不支持 INP? 查询，超时不视为错误）
-            try:
-                self.instrument.timeout = 500  # 500ms 超时，避免卡死
-                self.query("INP?")
-            except Exception:
-                pass  # 查询超时或失败不影响，写命令已成功
-            finally:
-                self.instrument.timeout = self.timeout
+            with self._io_lock:
+                if self.instrument:
+                    try:
+                        self.instrument.timeout = 500  # 500ms 超时，避免卡死
+                        self.query("INP?")
+                    except Exception:
+                        pass  # 查询超时或失败不影响，写命令已成功
+                    finally:
+                        if self.instrument:
+                            self.instrument.timeout = self.timeout
 
             return True, f"输入已{'开启' if state == 'ON' else '关闭'}"
         except Exception as e:
