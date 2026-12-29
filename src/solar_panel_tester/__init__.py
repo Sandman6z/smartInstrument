@@ -1,4 +1,4 @@
-"""智能仪器自动化测试工具包"""
+"""太阳能板自动化测试工具包"""
 
 __version__ = "0.1.0"
 
@@ -6,14 +6,18 @@ import logging
 import os
 from datetime import datetime
 
-def setup_logging(log_level=logging.INFO):
+from .config import Config
+
+def setup_logging(log_level=None):
     """配置全局日志"""
+    if log_level is None:
+        log_level = getattr(logging, str(Config.LOG_LEVEL).upper(), logging.INFO)
     log_dir = "logs"
     if not os.path.exists(log_dir):
         os.makedirs(log_dir)
         
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    log_file = os.path.join(log_dir, f"smart_instrument_{timestamp}.log")
+    log_file = os.path.join(log_dir, f"solar_panel_tester_{timestamp}.log")
     
     logging.basicConfig(
         level=log_level,

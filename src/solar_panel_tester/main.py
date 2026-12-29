@@ -9,11 +9,11 @@ if __name__ == "__main__":
     # 添加src目录到Python路径
     sys.path.insert(0, os.path.join(PROJECT_ROOT, 'src'))
     # 现在使用绝对导入
-    from smart_instrument.device.controller import DeviceController
-    from smart_instrument.data.manager import DataManager
-    from smart_instrument.config import Config
-    from smart_instrument.gui.main_window import MainWindow
-    from smart_instrument import setup_logging
+    from solar_panel_tester.device.controller import DeviceController
+    from solar_panel_tester.data.manager import DataManager
+    from solar_panel_tester.config import Config
+    from solar_panel_tester.gui.main_window import MainWindow
+    from solar_panel_tester import setup_logging
 else:
     # 作为模块导入时，使用相对导入
     from .device.controller import DeviceController

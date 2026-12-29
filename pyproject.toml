@@ -1,7 +1,7 @@
 [project]
-name = "auto-test-tool"
+name = "solar-panel-tester"
 version = "0.1.0"
-description = "Smart instrument testing system for controlling and monitoring electronic measurement devices"
+description = "Automated solar panel IV/power testing tool using ITECH IT8811, Keithley DMM6500, and Keysight 34461A"
 authors = [
     { name = "Sandman Zhang", email = "zbnsandman@gmail.com" }
 ]
@@ -12,11 +12,11 @@ dependencies = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["smart_instrument", "smart_instrument.*"]
+include = ["solar_panel_tester", "solar_panel_tester.*"]
 namespaces = false
 
 [project.scripts]
-smart_instrument = "smart_instrument.main:main"
+solar-panel-tester = "solar_panel_tester.main:main"
 
 [build-system]
 requires = ["setuptools", "wheel"]

@@ -310,6 +310,31 @@ class ConnectionPanel(ttk.LabelFrame):
         if self.on_connect_status_change:
             self.on_connect_status_change('keysight', not success)
 
+    def set_device_status(self, device_key, success, msg=""):
+        """统一更新单个设备的连接状态（供外部自动连接流程调用）"""
+        status_map = {
+            'it8811': ('it8811_status', 'it8811_button', 'it8811'),
+            'dmm6500': ('dmm6500_status', 'dmm6500_button', 'dmm6500'),
+            'keysight_34461a': ('keysight_status', 'keysight_button', 'keysight'),
+        }
+        config = status_map.get(device_key)
+        if not config:
+            return
+
+        status_attr, button_attr, connecting_key = config
+        status_label = getattr(self, status_attr)
+        button = getattr(self, button_attr)
+
+        if success:
+            status_label.config(text="已连接", foreground="green")
+            button.config(text="断开")
+        else:
+            status_label.config(text="错误", foreground="red")
+            self._set_tooltip(status_label, msg)
+
+        self._set_connecting(connecting_key, False)
+        button.config(state=tk.NORMAL)
+
     def on_scan_complete(self, success=True, message="扫描完成"):
         """扫描完成后的 UI 更新"""
         self.rescan_button.config(state=tk.NORMAL)

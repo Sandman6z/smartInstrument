@@ -21,7 +21,7 @@ class Config:
     RESISTANCE_STEP = 100  # Ω
 
     # GUI配置
-    WINDOW_TITLE = "自动化测试工具"
+    WINDOW_TITLE = "太阳能板自动化测试工具"
     WINDOW_GEOMETRY = "1000x600"  # 窗口大小，减少纵向尺寸
     
     # 日志配置

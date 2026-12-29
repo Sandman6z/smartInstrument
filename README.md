@@ -1,8 +1,8 @@
 [English](README.en.md) | 中文
 
-# 自动化测试工具
+# 太阳能板自动化测试工具 (Solar Panel Tester)
 
-通过 Tkinter 图形界面控制 ITECH IT8811 电子负载，使用 Keithley DMM6500 和 Keysight 34461A 采集电压和电流，并将测量结果导出为 CSV。
+面向太阳能板电性能（I-V / 功率特性）测试的 Tkinter 桌面工具，通过 PyVISA 控制 ITECH IT8811 电子负载，使用 Keithley DMM6500 和 Keysight 34461A 采集电压与电流，并将测量结果导出为 CSV。
 
 ## 安装与启动
 
@@ -15,13 +15,13 @@
 ```bash
 # uv（按锁文件安装运行依赖）
 uv sync --locked --no-dev
-uv run --locked --no-dev smart_instrument
+uv run --locked --no-dev solar-panel-tester
 ```
 
 ```bash
 # pip（建议在已激活的虚拟环境中执行）
 python -m pip install .
-python -m smart_instrument
+python -m solar_panel_tester
 ```
 
 ## 操作流程
@@ -37,15 +37,14 @@ python -m smart_instrument
 
 ```bash
 uv sync --locked --group dev
-uv run --locked python scripts/build_nuitka.py  # dist_nuitka/SmartInstrument.exe
-uv run --locked python scripts/build_exe.py     # dist/SmartInstrument.exe
+uv run --locked python scripts/build_nuitka.py  # dist_nuitka/SolarPanelTester.exe
 ```
 
 正式发布使用 Nuitka。首次打包可能需要下载 C 编译工具。发布流程见 [RELEASE.md](RELEASE.md)，模块边界和维护检查见 [工程架构](docs/architecture.md)。
 
 ## 故障排除
 
-- **设备未找到或连接失败**：确认 VISA 后端已安装、仪器在线、USB 或 LAN 连接可用。默认识别和探测配置见 [`config.py`](src/smart_instrument/config.py)。
+- **设备未找到或连接失败**：确认 VISA 后端已安装、仪器在线、USB 或 LAN 连接可用。默认识别和探测配置见 [`config.py`](src/solar_panel_tester/config.py)。
 - **无法采集**：检查三台仪器的连接状态以及 IT8811 输入状态。
 - **无法导出**：确认启动时的工作目录可写。运行日志位于该目录下的 `logs/`。
 

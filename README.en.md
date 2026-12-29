@@ -1,8 +1,8 @@
 [中文](README.md) | English
 
-# Automated Test Tool
+# Solar Panel Tester
 
-A Tkinter desktop app that controls an ITECH IT8811 electronic load, collects voltage from a Keithley DMM6500 and current from a Keysight 34461A, and exports measurements to CSV.
+A Tkinter desktop app for automated solar panel IV/power testing that controls an ITECH IT8811 electronic load, collects voltage from a Keithley DMM6500 and current from a Keysight 34461A, and exports measurements to CSV.
 
 ## Install and run
 
@@ -15,13 +15,13 @@ Choose one method from the repository root:
 ```bash
 # uv (uses the lockfile for runtime dependencies)
 uv sync --locked --no-dev
-uv run --locked --no-dev smart_instrument
+uv run --locked --no-dev solar-panel-tester
 ```
 
 ```bash
 # pip (preferably in an activated virtual environment)
 python -m pip install .
-python -m smart_instrument
+python -m solar_panel_tester
 ```
 
 ## Use the app
@@ -37,15 +37,14 @@ Run from the repository root on Windows:
 
 ```bash
 uv sync --locked --group dev
-uv run --locked python scripts/build_nuitka.py  # dist_nuitka/SmartInstrument.exe
-uv run --locked python scripts/build_exe.py     # dist/SmartInstrument.exe
+uv run --locked python scripts/build_nuitka.py  # dist_nuitka/SolarPanelTester.exe
 ```
 
 Official releases use Nuitka. The first build may need to download C compiler tools. See [RELEASE.md](RELEASE.md) for the release process and the [architecture guide (Chinese)](docs/architecture.md) for module boundaries and maintenance checks.
 
 ## Troubleshooting
 
-- **Instrument not found or connection failed:** Check the VISA backend, power, and USB or LAN connection. Default discovery and probe settings are in [`config.py`](src/smart_instrument/config.py).
+- **Instrument not found or connection failed:** Check the VISA backend, power, and USB or LAN connection. Default discovery and probe settings are in [`config.py`](src/solar_panel_tester/config.py).
 - **Cannot collect data:** Check the connection status of all three instruments and the IT8811 input state.
 - **Cannot export:** Check that the directory from which the app was launched is writable. Runtime logs are in `logs/` under that directory.
 
