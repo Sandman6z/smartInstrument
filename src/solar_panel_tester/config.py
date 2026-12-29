@@ -26,6 +26,14 @@ class Config:
     
     # 电阻调节步长（同时也是自动采集的最小步长）
     RESISTANCE_STEP = 100  # Ω
+    AUTO_COLLECT_START_RESISTANCE = 7500  # Ω，全自动采集起始电阻
+    AUTO_COLLECT_MIN_RESISTANCE = 100  # Ω，全自动采集结束电阻
+    AUTO_COLLECT_DELTA_V = 0.10  # V，每降低该电压触发一次采样
+    # 全自动采集开路电压（OCV）判稳参数
+    OCV_STABLE_MAX_SAMPLES = 10  # 最多连续采样次数
+    OCV_STABLE_CONSECUTIVE = 3  # 连续多少次读数稳定即判定收敛
+    OCV_STABLE_TOLERANCE_V = 0.002  # V，稳定容差（2 mV）
+    OCV_SAMPLE_INTERVAL_S = 0.3  # s，开路电压采样间隔
 
     # GUI配置
     WINDOW_TITLE = "太阳能板自动化测试工具"

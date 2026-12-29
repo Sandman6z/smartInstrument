@@ -1,6 +1,40 @@
 import csv
 from datetime import datetime
 
+
+def should_record_auto_point(
+    voltage: float,
+    last_recorded_voltage: float | None,
+    delta_v: float = 0.10,
+    *,
+    is_last: bool = False,
+) -> bool:
+    """判断全自动采集当前点是否需要记录。
+
+    规则：
+    1. 首个点（`last_recorded_voltage is None`）必记；
+    2. 最后一个点（如 `100 Ω`，`is_last=True`）必记；
+    3. 其余点当电压相对「上一次已记录电压」降低 >= `delta_v` 时记录。
+    """
+    if last_recorded_voltage is None:
+        return True
+    if is_last:
+        return True
+    return (last_recorded_voltage - voltage) >= delta_v
+
+
+def is_ocv_stabilized(
+    samples: list[float],
+    consecutive: int = 3,
+    tolerance_v: float = 0.002,
+) -> bool:
+    """判断最近的 `consecutive` 次开路电压读数是否已稳定在 `tolerance_v` 范围内。"""
+    if len(samples) < consecutive:
+        return False
+    window = samples[-consecutive:]
+    return (max(window) - min(window)) <= tolerance_v
+
+
 class DataManager:
     def __init__(self):
         # 数据存储

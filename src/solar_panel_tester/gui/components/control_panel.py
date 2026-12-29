@@ -3,14 +3,14 @@ from tkinter import ttk, messagebox
 import threading
 import logging
 from ...config import Config
-from ..theme import PRIMARY_BTN, WARN_BTN
 
 class ControlPanel(ttk.LabelFrame):
-    def __init__(self, master, controller):
-        super().__init__(master, text="IT8811控制", padding="10")
+    def __init__(self, master, controller, text="IT8811 手动控制（点击「手动模式」启用）"):
+        super().__init__(master, text=text, padding="10")
         self.controller = controller
         self.output_state = "OFF"
         self.current_mode = "CC" # 默认为 CC
+        self._controls_enabled = False
         
         self.create_widgets()
         self.disable_controls()
@@ -48,32 +48,19 @@ class ControlPanel(ttk.LabelFrame):
         # 绑定滚轮：滚动时调整数值（但不立即发送指令，避免频繁通信）
         self.value_scale.bind("<MouseWheel>", self.on_mouse_wheel)
         
-        ttk.Button(value_frame, text="设置电阻", command=self.set_value).pack(side=tk.LEFT, padx=5)
-
-        # 自动采集按钮（带底色，放在右侧）
-        self.auto_collect_btn = tk.Button(
-            value_frame,
-            text="▶ 自动采集",
-            command=self.on_auto_collect_clicked,
-            padx=12,
-            pady=4,
-            **PRIMARY_BTN,
-        )
-        self.auto_collect_btn.pack(side=tk.LEFT, padx=8)
-        self._auto_collect_callback = None
-        self._stop_collect_callback = None
+        self.set_button = ttk.Button(value_frame, text="设置电阻", width=12, command=self.set_value)
+        self.set_button.pack(side=tk.RIGHT, padx=(8, 0))
         self._output_state_callback = None
-        self._is_collecting = False
         
         # 开关控制
-        switch_frame = ttk.Frame(self)
-        switch_frame.pack(fill=tk.X, pady=5)
+        self.switch_frame = ttk.Frame(self)
+        self.switch_frame.pack(fill=tk.X, pady=5)
         
-        ttk.Label(switch_frame, text="输入状态:", width=15).pack(side=tk.LEFT, padx=5)
+        ttk.Label(self.switch_frame, text="输入状态:", width=15).pack(side=tk.LEFT, padx=5)
         
         self.output_var = tk.BooleanVar(value=False)
         self.output_switch = ttk.Checkbutton(
-            switch_frame, 
+            self.switch_frame, 
             text="OFF",
             width=10,
             variable=self.output_var,
@@ -82,34 +69,34 @@ class ControlPanel(ttk.LabelFrame):
         )
         self.output_switch.pack(side=tk.LEFT, padx=5)
         
-    def enable_controls(self):
+    def enable_controls(self, ensure_mode=False):
+        was_enabled = self._controls_enabled
+        self._controls_enabled = True
         self.value_entry.config(state=tk.NORMAL)
         self.value_scale.config(state=tk.NORMAL)
+        self.set_button.config(state=tk.NORMAL)
         self.output_switch.config(state=tk.NORMAL)
-        # 自动采集按钮仅在输出 ON 时才可点击
-        if self.output_state == "ON":
-            self.auto_collect_btn.config(state=tk.NORMAL)
-        else:
-            self.auto_collect_btn.config(state=tk.DISABLED)
 
-        # 确保 CR 模式（初始化时已设置，此处作为二次保险）
-        def init_mode():
-            try:
-                success, msg = self.controller.set_load_mode("CR")
-                if success:
-                    self.current_mode = "CR"
-                    logging.info(f"控制面板已确保 CR 模式: {msg}")
-                else:
-                    logging.warning(f"控制面板设置 CR 模式失败: {msg}")
-            except Exception as e:
-                logging.error(f"控制面板模式设置异常: {e}")
-        threading.Thread(target=init_mode, daemon=True).start()
+        # 仅在需要或刚从禁用切换为启用时确保 CR 模式，避免状态同步时重复发 VISA 指令
+        if ensure_mode or not was_enabled:
+            def init_mode():
+                try:
+                    success, msg = self.controller.set_load_mode("CR")
+                    if success:
+                        self.current_mode = "CR"
+                        logging.info(f"控制面板已确保 CR 模式: {msg}")
+                    else:
+                        logging.warning(f"控制面板设置 CR 模式失败: {msg}")
+                except Exception as e:
+                    logging.error(f"控制面板模式设置异常: {e}")
+            threading.Thread(target=init_mode, daemon=True).start()
 
     def disable_controls(self):
+        self._controls_enabled = False
         self.value_entry.config(state=tk.DISABLED)
         self.value_scale.config(state=tk.DISABLED)
+        self.set_button.config(state=tk.DISABLED)
         self.output_switch.config(state=tk.DISABLED)
-        self.auto_collect_btn.config(state=tk.DISABLED)
 
     def on_mouse_wheel(self, event):
         if str(self.value_scale['state']) == 'disabled':
@@ -166,51 +153,11 @@ class ControlPanel(ttk.LabelFrame):
         except ValueError:
             messagebox.showerror("错误", "请输入有效的数字")
 
-    # --- 自动采集相关 ---
-
-    def set_auto_collect_callback(self, callback):
-        """设置自动采集回调（由 MainWindow 传入）"""
-        self._auto_collect_callback = callback
-
-    def set_stop_collect_callback(self, callback):
-        """设置停止采集回调"""
-        self._stop_collect_callback = callback
+    # --- 输出状态回调 ---
 
     def set_output_state_callback(self, callback):
         """设置输出状态变化回调（由 MainWindow 传入）"""
         self._output_state_callback = callback
-
-    def on_auto_collect_clicked(self):
-        """自动采集按钮被点击——根据状态切换开始/停止"""
-        if self._auto_collect_callback and self._stop_collect_callback:
-            # 如果正在采集中，调用停止
-            if self._is_collecting:
-                self._stop_collect_callback()
-            else:
-                self._auto_collect_callback()
-
-    def set_collecting_state(self, collecting: bool):
-        """切换自动采集按钮的外观和状态"""
-        self._is_collecting = collecting
-        if collecting:
-            self.auto_collect_btn.config(
-                text="■ 停止采集",
-                **{k: WARN_BTN[k] for k in ("bg", "fg", "activebackground", "activeforeground", "highlightthickness", "highlightbackground")},
-                command=self.on_auto_collect_clicked,
-            )
-        else:
-            self.auto_collect_btn.config(
-                text="▶ 自动采集",
-                **{k: PRIMARY_BTN[k] for k in ("bg", "fg", "activebackground", "activeforeground")},
-                highlightthickness=0,
-                command=self.on_auto_collect_clicked,
-            )
-
-    def enable_auto_collect(self):
-        self.auto_collect_btn.config(state=tk.NORMAL)
-
-    def disable_auto_collect(self):
-        self.auto_collect_btn.config(state=tk.DISABLED)
 
     def update_value_display(self, resistance):
         """更新 UI 显示的电阻值（不发送到设备）"""
@@ -245,19 +192,9 @@ class ControlPanel(ttk.LabelFrame):
             self.output_switch.config(text=target_state)
             self.output_var.set(target_state == "ON")
 
-            # 通知 MainWindow 输出状态变化（同步手动触发按钮等）
+            # 通知 MainWindow 输出状态变化（同步采集按钮状态等）
             if self._output_state_callback:
                 self._output_state_callback(target_state == "ON")
-
-            # 输出状态变更时同步自动采集按钮
-            if target_state == "ON":
-                self.enable_auto_collect()
-            else:
-                # 关闭输出：禁用自动采集按钮
-                self.disable_auto_collect()
-                # 如果正在采集中，自动停止
-                if self._is_collecting and self._stop_collect_callback:
-                    self._stop_collect_callback()
         else:
             # 回滚
             logging.error(msg)
