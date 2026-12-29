@@ -26,3 +26,5 @@ jobs:
           from solar_panel_tester.main import main as app_main;
           entry = next(ep for ep in distribution('solar-panel-tester').entry_points if ep.group == 'console_scripts' and ep.name == 'solar-panel-tester');
           assert entry.load() is app_main is main"
+      - name: Run unit tests
+        run: uv run --no-sync python -m unittest discover -s tests -v

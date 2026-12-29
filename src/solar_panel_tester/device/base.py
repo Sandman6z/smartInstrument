@@ -22,6 +22,10 @@ class BaseInstrument(ABC):
                 
                 self.instrument = self.rm.open_resource(self.resource_name)
                 self.instrument.timeout = self.timeout
+                if self.resource_name.upper().endswith("::SOCKET"):
+                    # Raw Socket (5025) 需要显式终止符
+                    self.instrument.read_termination = "\n"
+                    self.instrument.write_termination = "\n"
                 self.configure_connection()
                 
                 idn = self.query("*IDN?")

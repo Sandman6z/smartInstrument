@@ -8,11 +8,18 @@ class Config:
     # DMM6500默认配置
     DMM6500_DEFAULT_MODE = "VOLT:DC"  # 默认测量模式
     
-    # 设备标识与地址配置
+    # 应用标识（用于本地缓存目录 %LOCALAPPDATA%\<APP_ID>）
+    APP_ID = "solar-panel-tester"
+
+    # 设备标识
     IT8811_USB_ID = "0x2EC7::0x8800"
-    DMM6500_IP = "192.168.1.89"
-    KEYSIGHT_IP = "192.168.1.88"
-    KEYSIGHT_HOSTNAME = "K-34461A-15943.local"
+
+    # 局域网仪器自动发现（不依赖固定 IP）
+    LAN_SUBNETS = []            # 留空 = 自动扫描本机所在的每个 /24 网段；也可指定如 ["192.168.1.0/24"]
+    LAN_EXTRA_HOSTS = []        # 不在本机网段内的仪器 IP，可在此补充
+    LAN_PORT_TIMEOUT_S = 0.5    # 端口探测超时（秒）
+    LAN_SCAN_CONCURRENCY = 512  # 端口探测并发数
+    SCAN_IDN_TIMEOUT_MS = 1500  # 扫描阶段 *IDN? 超时（毫秒）
     
     # 连接配置
     CONNECTION_TIMEOUT = 3000  # 连接超时时间（毫秒），设置为平衡响应速度和可靠性的中间值

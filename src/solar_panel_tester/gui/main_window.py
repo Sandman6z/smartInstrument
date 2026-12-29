@@ -5,6 +5,8 @@ import logging
 import os
 import time
 from ..config import Config
+from ..connection.diagnostics import check_local_network
+from .components.connection_guide import ConnectionGuideDialog
 from .components.connection_panel import ConnectionPanel
 from .components.control_panel import ControlPanel
 from .components.data_panel import DataPanel
@@ -21,6 +23,8 @@ class MainWindow:
         
         self.is_collecting = False
         self._stop_collecting = False
+        self._last_network_report = None
+        self._guide_dialog = None
 
         self.create_widgets()
         self.setup_menu()
@@ -37,7 +41,9 @@ class MainWindow:
             main_frame,
             self.device_controller,
             on_connect_status_change=self.on_device_status_change,
-            on_rescan=self.on_rescan_clicked
+            on_rescan=self.on_rescan_clicked,
+            on_network_check=self.run_network_check,
+            on_open_guide=self.open_connection_guide,
         )
         self.connection_panel.pack(fill=tk.X, pady=5)
         
@@ -122,6 +128,18 @@ class MainWindow:
 
         action_label = "重新扫描" if disconnect_first else "扫描"
         try:
+            # Phase 0: 先检查本机网络配置（确保处于可用局域网）
+            net_report = check_local_network()
+            self._last_network_report = net_report
+            if net_report.status != "ok":
+                logging.warning("本机网络自检提示: %s", net_report.summary)
+                self.root.after(0, lambda r=net_report: (
+                    self.connection_panel.status_label.config(
+                        text=f"{r.summary}，正在扫描设备...", foreground="orange"
+                    ),
+                    self.connection_panel.set_guide_alert(True, r.summary),
+                ))
+
             scan_result = self.device_controller.scan_devices(
                 on_device_found=on_device_found
             )
@@ -133,7 +151,10 @@ class MainWindow:
                 )
 
                 if not any([it8811, dmm, keysight]):
-                    self.connection_panel.on_scan_complete(False, "未找到设备")
+                    hint = "未找到设备"
+                    if self._last_network_report and self._last_network_report.status != "ok":
+                        hint = f"未找到设备（{self._last_network_report.summary}）"
+                    self.connection_panel.on_scan_complete(False, hint, show_guide_hint=True)
                     logging.warning("%s完成，未找到任何已知设备", action_label)
                     return
 
@@ -157,17 +178,18 @@ class MainWindow:
                         self.device_controller.keysight_34461a_connected,
                     ])
                     total = sum([1 for d in [it8811, dmm, keysight] if d])
+                    all_three = connected_count == 3
 
                     def report_status():
-                        if connected_count == total:
-                            msg = f"所有设备已连接 ({connected_count}/{total})"
-                            self.connection_panel.on_scan_complete(True, msg)
+                        if connected_count == total and all_three:
+                            msg = f"所有设备已连接 ({connected_count}/3)"
+                            self.connection_panel.on_scan_complete(True, msg, show_guide_hint=False)
                         elif connected_count > 0:
-                            msg = f"部分设备已连接 ({connected_count}/{total})"
-                            self.connection_panel.on_scan_complete(True, msg)
+                            msg = f"部分设备已连接 ({connected_count}/3)"
+                            self.connection_panel.on_scan_complete(True, msg, show_guide_hint=True)
                         else:
-                            msg = "设备连接失败，请检查后重新扫描"
-                            self.connection_panel.on_scan_complete(False, msg)
+                            msg = "设备连接失败，请检查网络与接线后重试"
+                            self.connection_panel.on_scan_complete(False, msg, show_guide_hint=True)
 
                     self.root.after(0, report_status)
 
@@ -180,6 +202,38 @@ class MainWindow:
             self.root.after(0, lambda err=str(e): self.connection_panel.on_scan_complete(
                 False, f"{action_label}失败: {err}"
             ))
+
+    def run_network_check(self):
+        """手动触发本机网络配置自检并打开结果指南。"""
+        self.connection_panel.status_label.config(text="正在检查本机网络...", foreground="orange")
+
+        def task():
+            report = check_local_network()
+            self._last_network_report = report
+
+            def _done():
+                color = {"ok": "green", "warning": "orange", "error": "red"}.get(report.status, "gray")
+                self.connection_panel.status_label.config(text=report.summary, foreground=color)
+                self.connection_panel.set_guide_alert(report.status != "ok", report.summary)
+                self.open_connection_guide()
+
+            self.root.after(0, _done)
+
+        threading.Thread(target=task, daemon=True).start()
+
+    def open_connection_guide(self):
+        """打开图形化连接与局域网组网指南弹窗。"""
+        if self._guide_dialog is not None and self._guide_dialog.winfo_exists():
+            self._guide_dialog.lift()
+            self._guide_dialog.focus_force()
+            self._guide_dialog.refresh_network_check()
+            return
+        self._guide_dialog = ConnectionGuideDialog(
+            self.root,
+            controller=self.device_controller,
+            network_report=self._last_network_report,
+            on_rescan=self.on_rescan_clicked,
+        )
 
     def on_output_state_changed(self, is_on: bool):
         """输出状态变化回调（来自 ControlPanel）"""

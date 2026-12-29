@@ -4,11 +4,14 @@ import threading
 import logging
 
 class ConnectionPanel(ttk.LabelFrame):
-    def __init__(self, master, controller, on_connect_status_change=None, on_rescan=None):
+    def __init__(self, master, controller, on_connect_status_change=None, on_rescan=None,
+                 on_network_check=None, on_open_guide=None):
         super().__init__(master, text="设备连接", padding="10")
         self.controller = controller
         self.on_connect_status_change = on_connect_status_change
         self.on_rescan = on_rescan  # 重新扫描回调
+        self.on_network_check = on_network_check  # 网络自检回调
+        self.on_open_guide = on_open_guide  # 打开图形化连接指南回调
 
         self.device_info = {}
 
@@ -84,8 +87,49 @@ class ConnectionPanel(ttk.LabelFrame):
         )
         self.rescan_button.pack(side=tk.LEFT, padx=5)
 
+        self.net_check_button = ttk.Button(
+            action_frame,
+            text="网络自检",
+            command=self._on_net_check_clicked
+        )
+        self.net_check_button.pack(side=tk.LEFT, padx=(0, 5))
+
         self.status_label = ttk.Label(action_frame, text="就绪", foreground="gray")
         self.status_label.pack(side=tk.LEFT, padx=10)
+
+        # 右侧图形化连接与组网指南入口（链接样式，连接异常时高亮提醒）
+        self.guide_link = tk.Label(
+            action_frame,
+            text="连接与组网指南 ?",
+            foreground="#2563EB",
+            cursor="hand2",
+            font=("Microsoft YaHei UI", 9, "underline"),
+        )
+        self.guide_link.pack(side=tk.RIGHT, padx=5)
+        self.guide_link.bind("<Button-1>", lambda e: self._on_guide_clicked())
+
+    def _on_net_check_clicked(self):
+        if self.on_network_check:
+            self.on_network_check()
+
+    def _on_guide_clicked(self):
+        if self.on_open_guide:
+            self.on_open_guide()
+
+    def set_guide_alert(self, has_issue: bool, tooltip: str = ""):
+        """根据连接或网络状态切换右侧指南链接的高亮样式。"""
+        if has_issue:
+            self.guide_link.config(
+                text="⚠ 连接有问题？查看接线与组网指南",
+                foreground="#C2410C",
+            )
+        else:
+            self.guide_link.config(
+                text="连接与组网指南 ?",
+                foreground="#2563EB",
+            )
+        if tooltip:
+            self._set_tooltip(self.guide_link, tooltip)
 
     def update_device_list(self, device_list, device_info, it8811_dev, dmm_dev, keysight_dev):
         self.device_info = device_info
@@ -335,13 +379,16 @@ class ConnectionPanel(ttk.LabelFrame):
         self._set_connecting(connecting_key, False)
         button.config(state=tk.NORMAL)
 
-    def on_scan_complete(self, success=True, message="扫描完成"):
+    def on_scan_complete(self, success=True, message="扫描完成", show_guide_hint=None):
         """扫描完成后的 UI 更新"""
         self.rescan_button.config(state=tk.NORMAL)
         self.status_label.config(
             text=message,
             foreground="green" if success else "red"
         )
+        if show_guide_hint is None:
+            show_guide_hint = not success
+        self.set_guide_alert(show_guide_hint, message if show_guide_hint else "")
 
 
 class ToolTip:
