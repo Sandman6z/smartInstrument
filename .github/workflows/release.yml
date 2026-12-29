@@ -41,7 +41,7 @@ jobs:
 
       # 只有在打标签时才发布 Release
       - name: Create Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         if: startsWith(github.ref, 'refs/tags/')
         with:
           files: dist_nuitka/SolarPanelTester.exe
