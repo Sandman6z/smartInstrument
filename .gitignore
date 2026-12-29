@@ -30,6 +30,7 @@ dist_nuitka/
 Thumbs.db
 
 # Environment
+.venv/
 .env
 .env.local
 .env.*.local

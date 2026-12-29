@@ -1,6 +1,6 @@
 """太阳能板自动化测试工具包"""
 
-__version__ = "0.1.0"
+__version__ = "1.2.0"
 
 import logging
 import os

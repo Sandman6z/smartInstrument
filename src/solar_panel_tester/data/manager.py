@@ -1,7 +1,5 @@
 import csv
 from datetime import datetime
-import os
-import subprocess
 
 class DataManager:
     def __init__(self):
@@ -40,8 +38,8 @@ class DataManager:
             
 
             
-            # 写入新的CSV文件
-            with open(filename, 'w', newline='') as csvfile:
+            # 写入新的 CSV 文件（UTF-8 BOM 避免 Windows Excel 中文乱码）
+            with open(filename, 'w', newline='', encoding='utf-8-sig') as csvfile:
                 writer = csv.writer(csvfile)
                 
                 # 写入标题
