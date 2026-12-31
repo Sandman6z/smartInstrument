@@ -59,7 +59,7 @@ jobs:
 
       # 无论是否发布，都将 exe 作为 Artifact 上传，方便在 Actions 页面下载测试
       - name: Upload Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: SolarPanelTester-exe
           path: dist_nuitka/SolarPanelTester.exe
