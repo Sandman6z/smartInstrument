@@ -458,6 +458,32 @@ class FeishuSheetsClient:
             for s in sheets
         ]
 
+    def create_sheet(self, spreadsheet_token: str, title: str) -> dict[str, Any]:
+        """在电子表格中新建一个子表标签页，返回 {sheet_id, title}。"""
+        clean_title = (title or "").strip()
+        if not clean_title:
+            raise ValueError("新子表名称不能为空")
+        url = (
+            f"{FEISHU_API_BASE}/sheets/v2/spreadsheets/"
+            f"{urllib.parse.quote(spreadsheet_token)}/sheets_batch_update"
+        )
+        result = self._request_json(
+            "POST",
+            url,
+            payload={
+                "requests": [
+                    {"addSheet": {"properties": {"title": clean_title}}}
+                ]
+            },
+            headers=self._auth_headers(),
+        )
+        replies = result.get("data", {}).get("replies") or []
+        props = (replies[0].get("addSheet") or {}).get("properties") or {} if replies else {}
+        sheet_id = props.get("sheetId") or props.get("sheet_id") or ""
+        if not sheet_id:
+            raise FeishuAPIError("新建子表成功但未返回 sheet_id")
+        return {"sheet_id": sheet_id, "title": props.get("title") or clean_title}
+
     def read_range(
         self, spreadsheet_token: str, sheet_id: str, cell_range: str
     ) -> list[list[Any]]:

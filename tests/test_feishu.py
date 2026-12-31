@@ -292,6 +292,75 @@ class TestFeishuClient(unittest.TestCase):
         self.assertEqual(rows[6], ["", "功率 (μW)", "", "=D46*D47", "=E46*E47"])
         self.assertEqual(rows[7], ["", "单位面积功率 (μW/cm^2)", "", "=D48/$D$4", "=E48/$D$4"])
 
+    def test_create_sheet_returns_new_sheet_info(self):
+        client = FeishuSheetsClient("cli_test", "sec_test")
+        client._token = "fake-token"
+        client._token_expire_at = 9999999999.0
+
+        captured = {}
+
+        def fake_request(method, url, payload=None, headers=None):
+            captured["method"] = method
+            captured["url"] = url
+            captured["payload"] = payload
+            return {
+                "code": 0,
+                "data": {
+                    "replies": [
+                        {"addSheet": {"properties": {"sheetId": "new123", "title": "XX-强光"}}}
+                    ]
+                },
+            }
+
+        with patch.object(client, "_request_json", side_effect=fake_request):
+            info = client.create_sheet("tok", "  XX-强光  ")
+
+        self.assertEqual(captured["method"], "POST")
+        self.assertIn("tok/sheets_batch_update", captured["url"])
+        self.assertEqual(
+            captured["payload"],
+            {"requests": [{"addSheet": {"properties": {"title": "XX-强光"}}}]},
+        )
+        self.assertEqual(info, {"sheet_id": "new123", "title": "XX-强光"})
+
+    def test_create_sheet_empty_title_raises(self):
+        client = FeishuSheetsClient("cli_test", "sec_test")
+        with self.assertRaises(ValueError):
+            client.create_sheet("tok", "   ")
+
+    def test_append_sample_block_empty_sheet_starts_at_dut1(self):
+        client = FeishuSheetsClient("cli_test", "sec_test")
+        client._token = "fake-token"
+        client._token_expire_at = 9999999999.0
+
+        captured = {}
+
+        def fake_request(method, url, payload=None, headers=None):
+            captured["payload"] = payload
+            return {"code": 0, "data": {}}
+
+        with (
+            patch.object(client, "discover_sample_blocks", return_value=[]),
+            patch.object(client, "_request_json", side_effect=fake_request),
+        ):
+            res = client.append_sample_block(
+                "tok",
+                "new123",
+                resistances=["∞", "7500"],
+                voltages=["3.79", "3.60"],
+                currents=["", "442.86"],
+                timestamp="2026-12-31 11:25:00",
+            )
+
+        self.assertEqual(res["sample_name"], "DUT1")
+        self.assertEqual(res["start_row"], 7)
+        self.assertEqual(res["end_row"], 14)
+        self.assertEqual(captured["payload"]["valueRanges"][0]["range"], "new123!A7:D14")
+        self.assertEqual(
+            captured["payload"]["valueRanges"][0]["values"][0],
+            ["DUT1", "测试时间", "2026-12-31 11:25:00"],
+        )
+
     def test_write_measurements_empty_raises(self):
         client = FeishuSheetsClient("cli_test", "sec_test")
         with self.assertRaises(ValueError):
