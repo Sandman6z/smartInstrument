@@ -19,6 +19,7 @@ from .components.connection_panel import ConnectionPanel
 from .components.control_panel import ControlPanel
 from .components.data_panel import DataPanel
 from .components.feishu_dialog import FeishuDialog
+from .components.feishu_upload_dialog import FeishuUploadDialog
 from .components.kpi_bar import KPIBar
 from .theme import (
     CTK_COLORS,
@@ -265,58 +266,31 @@ class MainWindow:
             return
 
         try:
-            token, url_sheet_id = parse_sheet_url(cfg.spreadsheet_url)
-            sheet_id = cfg.sheet_id or url_sheet_id
-            if not sheet_id:
-                raise ValueError("尚未选择目标子表")
+            token, _ = parse_sheet_url(cfg.spreadsheet_url)
         except Exception as exc:
             messagebox.showerror("飞书配置错误", str(exc))
             self.open_feishu_dialog()
+            return
+
+        dlg = getattr(self, "_feishu_upload_dialog", None)
+        if dlg is not None and dlg.winfo_exists():
+            dlg.lift()
+            dlg.focus_force()
             return
 
         resistances = list(self.data_manager.data[0])
         voltages = list(self.data_manager.data[1])
         currents = list(self.data_manager.data[2]) if len(self.data_manager.data) > 2 else []
 
-        self.data_panel.feishu_upload_button.configure(state="disabled")
-        test_timestamp = self.auto_collect_start_time
-
-        def task():
-            try:
-                client = FeishuSheetsClient(cfg.app_id, cfg.app_secret)
-                result = client.append_sample_block(
-                    token,
-                    sheet_id,
-                    resistances,
-                    voltages,
-                    currents,
-                    timestamp=test_timestamp,
-                    start_col=cfg.start_col,
-                    gap_rows=5,
-                )
-
-                def _ok():
-                    self.data_panel.feishu_upload_button.configure(state="normal")
-                    ocv_note = "含 OCV + " if result["has_ocv"] else ""
-                    msg = (
-                        f"已成功追加 {result['sample_name']} 到飞书\n"
-                        f"子表：{sheet_id}｜行：R{result['start_row']}–R{result['end_row']}\n"
-                        f"数据：{ocv_note}{result['load_count']} 个带载点｜时间：{result['timestamp']}"
-                    )
-                    logging.info(msg.replace("\n", " "))
-                    messagebox.showinfo("上传成功", msg)
-
-                self.root.after(0, _ok)
-            except Exception as exc:
-                logging.error("上传飞书失败: %s", exc)
-
-                def _err(err=str(exc)):
-                    self.data_panel.feishu_upload_button.configure(state="normal")
-                    messagebox.showerror("上传飞书失败", err)
-
-                self.root.after(0, _err)
-
-        threading.Thread(target=task, daemon=True).start()
+        self._feishu_upload_dialog = FeishuUploadDialog(
+            self.root,
+            cfg,
+            token,
+            resistances,
+            voltages,
+            currents,
+            timestamp=self.auto_collect_start_time,
+        )
 
     def open_about(self):
         dlg = getattr(self, "_about_dialog", None)
